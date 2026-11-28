@@ -761,7 +761,13 @@ function handleCardClick(event: MouseEvent) {
   transition: background 0.15s;
 }
 
+.equipment-value {
+  display: inline-grid;
+  place-items: center;
+}
+
 .equipment-lock {
+  display: block;
   width: 0.8em;
   height: 0.8em;
 }

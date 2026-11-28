@@ -23,18 +23,18 @@ function observedDate(field: 'unlockMystic' | 'fourthGear'): string {
 }
 
 const updates = computed(() => {
-  const items: Array<{ label: string; symbol: string; observed: string }> = [];
+  const items: Array<{ label: string; icon: 'mystic' | 'fourthGear'; observed: string }> = [];
   if (props.availability?.unlockMystic) {
     items.push({
       label: $t('studentScan.unlockMystic'),
-      symbol: '✦',
+      icon: 'mystic',
       observed: observedDate('unlockMystic'),
     });
   }
   if (props.availability?.fourthGear === 'available' && !props.currentFourthGearTier) {
     items.push({
       label: $t('studentScan.fourthGearAvailable'),
-      symbol: '4',
+      icon: 'fourthGear',
       observed: observedDate('fourthGear'),
     });
   }
@@ -58,17 +58,32 @@ const observed = computed(() => {
       <span v-if="observed">{{ observed }}</span>
     </div>
     <ul class="scan-availability-list">
-      <li v-for="update in updates" :key="update.symbol">
+      <li v-for="update in updates" :key="update.icon">
         <span
-          v-if="compact"
           class="scan-availability-icon"
-          role="img"
-          :aria-label="update.label"
-          :title="[update.label, update.observed].filter(Boolean).join('\n')"
-          >{{ update.symbol }}</span
+          :role="compact ? 'img' : undefined"
+          :aria-label="compact ? update.label : undefined"
+          :aria-hidden="compact ? undefined : true"
+          :title="compact ? [update.label, update.observed].filter(Boolean).join('\n') : undefined"
         >
-        <template v-else>
-          <span class="scan-availability-icon" aria-hidden="true">{{ update.symbol }}</span>
+          <svg aria-hidden="true" viewBox="0 0 16 16">
+            <path
+              v-if="update.icon === 'mystic'"
+              fill="currentColor"
+              d="M8 2c.7 3.6 2.4 5.3 6 6-3.6.7-5.3 2.4-6 6-.7-3.6-2.4-5.3-6-6 3.6-.7 5.3-2.4 6-6Z"
+            />
+            <path
+              v-else
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M10 13V3L4 9.5h8"
+            />
+          </svg>
+        </span>
+        <template v-if="!compact">
           <span>{{ update.label }}</span>
           <span v-if="!observed && update.observed" class="scan-availability-date">{{
             update.observed
@@ -143,8 +158,11 @@ const observed = computed(() => {
   box-shadow:
     0 0 0 1px #392a08,
     0 1px 3px #291b0740;
-  font-size: 0.75rem;
-  font-weight: 800;
-  line-height: 1;
+}
+
+.scan-availability-icon svg {
+  display: block;
+  width: 0.75rem;
+  height: 0.75rem;
 }
 </style>
