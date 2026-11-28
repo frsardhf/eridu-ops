@@ -74,11 +74,14 @@ const fieldKeys = new Set([
 ]);
 
 function fieldLabel(field: string): string {
+  if (field === 'isOwned') return $t('planHistory.fields.ownership');
   return fieldKeys.has(field) ? $t(`studentScan.fields.${field}`) : field;
 }
 
 function formatValue(value: number | boolean | string | null, field: string): string {
   if (value === null) return $t('studentScan.noValue');
+  if (field === 'isOwned')
+    return $t(value === true ? 'ownership.recruited' : 'ownership.notRecruited');
   if (typeof value === 'boolean') return $t(value ? 'studentScan.yes' : 'studentScan.no');
   if (field === 'observedAt') return formatDate(String(value));
   if (field === 'grade' && typeof value === 'number') {

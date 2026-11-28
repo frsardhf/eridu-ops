@@ -262,6 +262,7 @@ describe('student scanner apply', () => {
     expect(saved.exclusiveGearLevel).toEqual({ current: 2, target: 2 });
     expect(saved.scanObservation).toEqual({
       observedAt: new Date(LATE).toISOString(),
+      recruitmentConfirmed: true,
       weaponLevel: 50,
       availability: {
         observedAt: new Date(LATE).toISOString(),
@@ -270,7 +271,7 @@ describe('student scanner apply', () => {
       },
     });
     expect(saved).toMatchObject({
-      isOwned: false,
+      isOwned: true,
       planEnabled: false,
       giftFormData: { '23': 8 },
       boxFormData: { '11': 4 },
@@ -297,7 +298,7 @@ describe('student scanner apply', () => {
     expect(state.forms.get(10000)).toMatchObject({
       gradeLevels: initial.gradeLevels,
       exclusiveGearLevel: initial.exclusiveGearLevel,
-      scanObservation: { weaponLevel: 50 },
+      scanObservation: { weaponLevel: 50, recruitmentConfirmed: true },
     });
   });
 
@@ -344,12 +345,134 @@ describe('student scanner apply', () => {
     await applyStudentScan(await previewStudentScan(scan([row(10000, { bond: 20 })])), [10000]);
     const saved = state.forms.get(10000)!;
     expect(saved.isOwned).toBeUndefined();
+    expect(saved.scanObservation?.recruitmentConfirmed).toBe(true);
     expect(saved.bondDetailData).toEqual({
       currentBond: 20,
       currentBondExp: 10,
       targetBond: 25,
       targetBondExp: 30,
     });
+  });
+
+  it.each([
+    { description: 'first', previousScan: undefined },
+    { description: 'newer', previousScan: { observedAt: EARLY } },
+  ])(
+    'confirms recruitment from a valid $description scan for an explicitly unowned student',
+    async ({ previousScan }) => {
+      state.forms.set(10000, {
+        studentId: 10000,
+        isOwned: false,
+        characterLevels: { current: 70, target: 90 },
+        ...(previousScan ? { scanObservation: previousScan } : {}),
+      });
+      const preview = await previewStudentScan(scan([row()]));
+      expect(preview.students[0].canApply).toBe(true);
+      expect(preview.students[0].changes).toContainEqual({
+        field: 'isOwned',
+        before: false,
+        after: true,
+      });
+
+      await applyStudentScan(preview, [10000]);
+      expect(state.forms.get(10000)).toMatchObject({
+        isOwned: true,
+        characterLevels: { current: 80, target: 90 },
+        scanObservation: {
+          observedAt: new Date(LATE).toISOString(),
+          recruitmentConfirmed: true,
+        },
+      });
+    },
+  );
+
+  it('repairs legacy same-capture recruitment without replaying progression, goals, or availability', async () => {
+    const initial: FormRecord = {
+      studentId: 10000,
+      isOwned: false,
+      characterLevels: { current: 85, target: 90 },
+      bondDetailData: { currentBond: 30, currentBondExp: 13, targetBond: 50, targetBondExp: 7 },
+      skillLevels: {
+        Ex: { current: 4, target: 5 },
+        Public: { current: 8, target: 10 },
+        Passive: { current: 8, target: 10 },
+        ExtraPassive: { current: 8, target: 10 },
+      },
+      exclusiveGearLevel: { current: 2, target: 2 },
+      scanObservation: {
+        observedAt: new Date(LATE).toISOString(),
+        weaponLevel: 40,
+        availability: {
+          observedAt: new Date(LATE).toISOString(),
+          unlockMystic: false,
+          fourthGear: 'equipped',
+        },
+      },
+    };
+    state.forms.set(10000, structuredClone(initial));
+    const preview = await previewStudentScan(
+      scan([
+        row(
+          10000,
+          { level: 1, bond: 1, ex: 1, ue_level: 1 },
+          {
+            availability: { unlockMystic: true, fourthGear: 'empty' },
+          },
+        ),
+      ]),
+    );
+    expect(preview.students[0].canApply).toBe(true);
+    expect(preview.students[0].changes).toEqual([{ field: 'isOwned', before: false, after: true }]);
+
+    const result = await applyStudentScan(preview, [10000]);
+    expect(result.updatedStudentIds).toEqual([10000]);
+    expect(state.forms.get(10000)).toEqual({
+      ...initial,
+      isOwned: true,
+      scanObservation: { ...initial.scanObservation, recruitmentConfirmed: true },
+    });
+  });
+
+  it('does not let an already confirmed capture undo a later manual unrecruit', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      isOwned: false,
+      characterLevels: { current: 85, target: 90 },
+      scanObservation: { observedAt: LATE },
+    });
+    await applyStudentScan(await previewStudentScan(scan([row()])), [10000]);
+    expect(state.forms.get(10000)?.scanObservation?.recruitmentConfirmed).toBe(true);
+
+    const manuallyUnrecruited = { ...state.forms.get(10000)!, isOwned: false };
+    state.forms.set(10000, structuredClone(manuallyUnrecruited));
+    state.history.mockClear();
+    const repeated = await previewStudentScan(scan([row(10000, { level: 1 })]));
+    expect(repeated.students[0].canApply).toBe(false);
+    expect(repeated.students[0].changes).toEqual([]);
+    expect((await applyStudentScan(repeated, [10000])).skippedStudentIds).toEqual([10000]);
+    expect(state.forms.get(10000)).toEqual(manuallyUnrecruited);
+    expect(state.history).not.toHaveBeenCalled();
+  });
+
+  it('does not repair recruitment from an older or unusable legacy capture', async () => {
+    for (const [observedAt, current] of [
+      [EARLY, { level: 90 }],
+      [LATE, { level: 150, basic: 99 }],
+    ] as const) {
+      const initial: FormRecord = {
+        studentId: 10000,
+        isOwned: false,
+        characterLevels: { current: 85, target: 90 },
+        scanObservation: { observedAt: LATE },
+      };
+      state.forms.set(10000, structuredClone(initial));
+      const preview = await previewStudentScan(scan([row(10000, current, { observedAt })]));
+      expect(preview.students[0].canApply).toBe(false);
+      expect(preview.students[0].changes).toEqual([]);
+      expect((await applyStudentScan(preview, [10000])).skippedStudentIds).toEqual([10000]);
+      expect(state.forms.get(10000)).toEqual(initial);
+    }
+    expect(state.history).not.toHaveBeenCalled();
   });
 
   it('replaces partial availability snapshots without freshening the previous sibling indicator', async () => {
@@ -386,6 +509,7 @@ describe('student scanner apply', () => {
     const result = await applyStudentScan(preview, [10000, 999999]);
     expect(result.updatedStudentIds).toEqual([10000]);
     expect(state.forms.get(10000)?.characterLevels?.current).toBe(80);
+    expect(state.forms.get(10000)?.scanObservation?.recruitmentConfirmed).toBe(true);
     expect(state.forms.has(10001)).toBe(false);
   });
 
