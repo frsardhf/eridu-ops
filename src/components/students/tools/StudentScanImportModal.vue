@@ -17,6 +17,7 @@ const result = shallowRef<StudentScanImportResult | null>(null);
 const selectedIds = ref<number[]>([]);
 const fileName = ref('');
 const busy = ref(false);
+const isDragging = ref(false);
 const error = ref('');
 const step = ref<'file' | 'review' | 'done'>('file');
 let previousFocus: HTMLElement | null = null;
@@ -92,18 +93,19 @@ function formatValue(value: number | boolean | string | null, field: string): st
   return String(value);
 }
 
-async function readFile(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
+async function readFiles(files: FileList | undefined | null): Promise<void> {
+  if (busy.value || !files?.length) return;
+  const file = files[0];
+  if (files.length !== 1 || (!/\.json$/i.test(file.name) && file.type !== 'application/json')) {
+    error.value = $t('studentScan.chooseOneJsonFile');
+    return;
+  }
   busy.value = true;
   error.value = '';
-  preview.value = null;
-  result.value = null;
-  fileName.value = file.name;
   try {
     const nextPreview = await previewScan(await file.text());
     preview.value = nextPreview;
+    fileName.value = file.name;
     selectedIds.value = nextPreview.students
       .filter((row) => row.canApply)
       .map((row) => row.studentId);
@@ -113,8 +115,32 @@ async function readFile(event: Event): Promise<void> {
     error.value = cause instanceof Error ? cause.message : $t('studentScan.readError');
   } finally {
     busy.value = false;
-    input.value = '';
   }
+}
+
+function handleFileSelect(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  void readFiles(input.files);
+  input.value = '';
+}
+
+function handleDragOver(event: DragEvent): void {
+  const transfer = event.dataTransfer;
+  if (!transfer?.types.includes('Files')) return;
+  transfer.dropEffect = busy.value ? 'none' : 'copy';
+  isDragging.value = !busy.value;
+}
+
+function handleDragLeave(event: DragEvent): void {
+  const zone = event.currentTarget as HTMLElement;
+  if (!(event.relatedTarget instanceof Node) || !zone.contains(event.relatedTarget)) {
+    isDragging.value = false;
+  }
+}
+
+function handleDrop(event: DragEvent): void {
+  isDragging.value = false;
+  void readFiles(event.dataTransfer?.files);
 }
 
 function toggleAll(event: Event): void {
@@ -182,7 +208,7 @@ onUnmounted(() => previousFocus?.focus());
 </script>
 
 <template>
-  <div class="scan-backdrop" @click.self="close">
+  <div class="scan-backdrop" @click.self="close" @dragover.prevent @drop.prevent>
     <section
       ref="dialogRef"
       class="scan-modal"
@@ -214,18 +240,26 @@ onUnmounted(() => previousFocus?.focus());
         <div v-if="error" class="scan-error" role="alert">{{ error }}</div>
 
         <template v-if="step === 'file' || step === 'review'">
-          <label class="file-label" for="student-scan-file">{{
-            $t('studentScan.chooseFile')
-          }}</label>
-          <input
-            id="student-scan-file"
-            ref="fileInputRef"
-            class="scan-file"
-            type="file"
-            accept=".json,application/json"
-            :disabled="busy"
-            @change="readFile"
-          />
+          <div
+            class="scan-dropzone"
+            :class="{ 'scan-dropzone--active': isDragging }"
+            @dragover.prevent="handleDragOver"
+            @dragleave="handleDragLeave"
+            @drop.prevent="handleDrop"
+          >
+            <p id="student-scan-drop-hint" class="scan-drop-hint">{{ $t('dragDropFile') }}</p>
+            <input
+              id="student-scan-file"
+              ref="fileInputRef"
+              class="scan-file"
+              type="file"
+              accept=".json,application/json"
+              :aria-label="$t('studentScan.chooseFile')"
+              aria-describedby="student-scan-drop-hint"
+              :disabled="busy"
+              @change="handleFileSelect"
+            />
+          </div>
           <p v-if="busy" role="status">{{ $t('studentScan.reading') }}</p>
         </template>
 
@@ -459,9 +493,21 @@ summary:focus-visible {
   background: var(--background-primary);
   color: var(--text-primary);
 }
-.file-label {
-  display: block;
-  margin: 16px 0 8px;
+.scan-dropzone {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+  background: var(--background-secondary);
+}
+.scan-dropzone--active {
+  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, var(--background-secondary));
+}
+.scan-drop-hint {
+  margin: 0;
   font-weight: 600;
 }
 .scan-file {

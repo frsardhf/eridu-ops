@@ -594,6 +594,7 @@ const en = {
     description:
       'Choose a roster.json file from the student scanner, review the observed values, then select the students to update. Current investments and scan observations will be saved on this device.',
     chooseFile: 'Student scan JSON file',
+    chooseOneJsonFile: 'Choose or drop one student scan JSON file.',
     reading: 'Reading scan…',
     readError: 'Could not read this student scan.',
     applyError: 'Could not apply this student scan. Review the file and try again.',
@@ -1664,6 +1665,7 @@ const jp: TranslationTree = {
     description:
       '生徒スキャナーの roster.json を選び、観測値を確認して更新する生徒を選択してください。現在の育成状況とスキャン記録はこの端末に保存されます。',
     chooseFile: '生徒スキャンのJSONファイル',
+    chooseOneJsonFile: '生徒スキャンのJSONファイルを1つ選択するか、ドロップしてください。',
     reading: 'スキャンを読み込み中…',
     readError: '生徒スキャンを読み込めませんでした。',
     applyError: '生徒スキャンを適用できませんでした。ファイルを確認して再試行してください。',
@@ -2725,6 +2727,7 @@ const kr: TranslationTree = {
     description:
       '학생 스캐너의 roster.json 파일을 선택하고 관측값을 확인한 다음 업데이트할 학생을 선택하세요. 현재 육성 상태와 스캔 기록은 이 기기에 저장됩니다.',
     chooseFile: '학생 스캔 JSON 파일',
+    chooseOneJsonFile: '학생 스캔 JSON 파일 하나를 선택하거나 드롭하세요.',
     reading: '스캔 읽는 중…',
     readError: '학생 스캔을 읽지 못했습니다.',
     applyError: '학생 스캔을 적용하지 못했습니다. 파일을 확인하고 다시 시도하세요.',
