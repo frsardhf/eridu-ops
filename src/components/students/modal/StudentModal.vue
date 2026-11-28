@@ -15,7 +15,11 @@ import { useBondsTracked } from '@/lib/hooks/useBondsTracked';
 import { useAnalytics } from '@/lib/hooks/useAnalytics';
 import { initializeStudentFormData } from '@/lib/services/studentFormService';
 import { setStudentDataDirect } from '@/lib/stores/studentStore';
-import { hasLinkedPartner, getLinkedPartnerId } from '@/lib/constants/linkedStudents';
+import {
+  hasLinkedPartner,
+  getLinkedPartnerId,
+  getPrimaryStudentId,
+} from '@/lib/constants/linkedStudents';
 import { MAX_BOND_LEVEL } from '@/lib/constants/gameConstants';
 import EquipmentGrowthSection from '@/components/students/modal/gear/EquipmentGrowthSection.vue';
 import ElephEligmaSection from '@/components/students/modal/gear/ElephEligmaSection.vue';
@@ -23,6 +27,7 @@ import ExclusiveWeaponSection from '@/components/students/modal/gear/ExclusiveWe
 import InfoGear from '@/components/students/modal/info/InfoGear.vue';
 import InfoSkills from '@/components/students/modal/info/InfoSkills.vue';
 import InfoWeapon from '@/components/students/modal/info/InfoWeapon.vue';
+import StudentScanAvailability from '@/components/students/StudentScanAvailability.vue';
 import MetaHeader from '@/components/shared/MetaHeader.vue';
 import MaterialsSection from '@/components/students/modal/shared/MaterialsSection.vue';
 import ApplyUpgradeModal from '@/components/students/modal/ApplyUpgradeModal.vue';
@@ -157,6 +162,12 @@ const styleStudent = computed<StudentProps | null>(() => {
 });
 
 const activeStyleStudent = computed(() => styleStudent.value ?? displayedStudent.value);
+const scanAvailability = computed(() => {
+  const student = displayedStudent.value;
+  return student
+    ? studentDataStore.value[getPrimaryStudentId(student.Id)]?.scanObservation?.availability
+    : undefined;
+});
 
 // --- Hooks ---
 const currentBond = computed(() => {
@@ -718,6 +729,7 @@ watch(
               <div :key="activeTabTransitionKey" class="tab-pane-state">
                 <template v-if="activeTab === 'info'">
                   <div class="tab-pane-scroll tab-pane-scroll--info">
+                    <StudentScanAvailability :availability="scanAvailability" />
                     <InfoSkills :student="activeStyleStudent!" :skill-levels="skillLevels" />
 
                     <InfoWeapon

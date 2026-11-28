@@ -57,6 +57,16 @@ export interface FormRecord {
   exclusiveGearLevel?: ExclusiveGearLevel;
   isOwned?: boolean;
   planEnabled?: boolean;
+  /** Latest accepted local screenshot observation; upgrade targets remain separate. */
+  scanObservation?: {
+    observedAt: string;
+    weaponLevel?: number;
+    availability?: {
+      observedAt: string;
+      unlockMystic?: boolean;
+      fourthGear?: 'empty' | 'available' | 'equipped' | 'unknown';
+    };
+  };
 }
 
 export interface ItemsInventoryRecord {

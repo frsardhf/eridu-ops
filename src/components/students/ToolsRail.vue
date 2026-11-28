@@ -8,6 +8,7 @@ const railRef = ref<HTMLElement | null>(null);
 
 const emit = defineEmits<{
   'open-bulk-modify': [];
+  'open-student-scan': [];
   'open-deck-builder': [];
   'open-inventory': [];
   'open-bond-update': [];
@@ -133,6 +134,26 @@ useDocumentListener('keydown', handleEscape);
         class="tools-action-btn"
         style="--i: 1"
         type="button"
+        @click="emit('open-student-scan')"
+        :title="$t('studentScan.title')"
+        :aria-label="$t('studentScan.title')"
+      >
+        <svg class="tools-action-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M12 18v-6m-3 3 3-3 3 3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+
+      <button
+        class="tools-action-btn"
+        style="--i: 2"
+        type="button"
         @click="emit('open-inventory')"
         :title="$t('inventory')"
         :aria-label="$t('inventory')"
@@ -147,7 +168,7 @@ useDocumentListener('keydown', handleEscape);
 
       <button
         class="tools-action-btn"
-        style="--i: 2"
+        style="--i: 3"
         type="button"
         @click="emit('open-bond-update')"
         :title="$t('bondUpdate.title')"
@@ -167,7 +188,7 @@ useDocumentListener('keydown', handleEscape);
 
       <button
         class="tools-action-btn"
-        style="--i: 3"
+        style="--i: 4"
         type="button"
         @click="emit('open-equipment-farming')"
         :title="$t('equipmentFarming.title')"
@@ -188,7 +209,7 @@ useDocumentListener('keydown', handleEscape);
 
       <button
         class="tools-action-btn"
-        style="--i: 4"
+        style="--i: 5"
         type="button"
         @click="emit('open-deck-builder')"
         title="Deck Builder"
@@ -217,7 +238,7 @@ useDocumentListener('keydown', handleEscape);
 
       <button
         class="tools-action-btn"
-        style="--i: 5"
+        style="--i: 6"
         type="button"
         @click="emit('open-plan-history')"
         :title="$t('planHistory.title')"

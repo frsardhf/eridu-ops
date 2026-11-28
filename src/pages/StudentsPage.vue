@@ -15,6 +15,9 @@ import StudentModal from '@/components/students/modal/StudentModal.vue';
 const BulkModifyStudentsModal = defineAsyncComponent(
   () => import('@/components/students/tools/BulkModifyStudentsModal.vue'),
 );
+const StudentScanImportModal = defineAsyncComponent(
+  () => import('@/components/students/tools/StudentScanImportModal.vue'),
+);
 const BondUpdateModal = defineAsyncComponent(
   () => import('@/components/students/tools/BondUpdateModal.vue'),
 );
@@ -67,6 +70,7 @@ const { track } = useAnalytics();
 const selectedStudent = ref<StudentProps | null>(null);
 const isModalVisible = ref(false);
 const isBulkModifyModalVisible = ref(false);
+const isStudentScanImportVisible = ref(false);
 const isBondUpdateVisible = ref(false);
 const isDeckBuilderVisible = ref(false);
 const isInventoryModalVisible = ref(false);
@@ -178,6 +182,10 @@ function openBulkModify(): void {
   track({ name: 'feature_opened', feature: 'bulk_modify', action: 'opened' });
 }
 
+function openStudentScanImport(): void {
+  isStudentScanImportVisible.value = true;
+}
+
 function openDeckBuilder(): void {
   isDeckBuilderVisible.value = true;
   track({ name: 'feature_opened', feature: 'deck_builder', action: 'opened' });
@@ -226,6 +234,7 @@ function handlePlanRestored(): void {
 
     <ToolsRail
       @open-bulk-modify="openBulkModify"
+      @open-student-scan="openStudentScanImport"
       @open-deck-builder="openDeckBuilder"
       @open-inventory="openInventory"
       @open-bond-update="openBondUpdate"
@@ -270,6 +279,11 @@ function handlePlanRestored(): void {
       v-if="isBulkModifyModalVisible"
       :students="allStudentsArray"
       @close="isBulkModifyModalVisible = false"
+    />
+
+    <StudentScanImportModal
+      v-if="isStudentScanImportVisible"
+      @close="isStudentScanImportVisible = false"
     />
 
     <BondUpdateModal

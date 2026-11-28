@@ -24,7 +24,7 @@ function handleOpenModal(payload: { student: StudentProps; originRect: ModalOrig
   <div class="student-grid-wrapper">
     <div class="student-grid">
       <div v-for="student in studentsArray" :key="student.Id" class="student-card-slot">
-        <StudentCard :student="student" @click="handleOpenModal" />
+        <StudentCard :student="student" show-scan-availability @click="handleOpenModal" />
       </div>
 
       <template v-if="unownedStudentsArray?.length">

@@ -1,0 +1,660 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import {
+  useStudentScanImport,
+  type StudentScanImportPreview,
+  type StudentScanImportResult,
+} from '@/lib/hooks/useStudentScanImport';
+import { $t } from '@/locales';
+
+const emit = defineEmits<{ close: [] }>();
+const { previewScan, applyScan } = useStudentScanImport();
+const dialogRef = ref<HTMLElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const stepHeadingRef = ref<HTMLElement | null>(null);
+const preview = shallowRef<StudentScanImportPreview | null>(null);
+const result = shallowRef<StudentScanImportResult | null>(null);
+const selectedIds = ref<number[]>([]);
+const fileName = ref('');
+const busy = ref(false);
+const error = ref('');
+const step = ref<'file' | 'review' | 'done'>('file');
+let previousFocus: HTMLElement | null = null;
+
+const applicableStudents = computed(
+  () => preview.value?.students.filter((row) => row.canApply) ?? [],
+);
+const selectedStudents = computed(() => {
+  const selected = new Set(selectedIds.value);
+  return applicableStudents.value.filter((row) => selected.has(row.studentId));
+});
+const changeCount = computed(() =>
+  (preview.value?.students ?? []).reduce((total, row) => total + row.changes.length, 0),
+);
+const allSelected = computed(
+  () =>
+    applicableStudents.value.length > 0 &&
+    selectedStudents.value.length === applicableStudents.value.length,
+);
+
+function close(): void {
+  if (!busy.value) emit('close');
+}
+
+async function focusStep(): Promise<void> {
+  await nextTick();
+  stepHeadingRef.value?.focus();
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+const fieldKeys = new Set([
+  'level',
+  'bond',
+  'ex',
+  'basic',
+  'passive',
+  'sub',
+  'gear1',
+  'gear2',
+  'gear3',
+  'gear_bond',
+  'grade',
+  'ue_level',
+  'talent_atk',
+  'talent_hp',
+  'talent_healing',
+  'mystic_marker',
+  'gear4_state',
+  'observedAt',
+]);
+
+function fieldLabel(field: string): string {
+  return fieldKeys.has(field) ? $t(`studentScan.fields.${field}`) : field;
+}
+
+function formatValue(value: number | boolean | string | null, field: string): string {
+  if (value === null) return $t('studentScan.noValue');
+  if (typeof value === 'boolean') return $t(value ? 'studentScan.yes' : 'studentScan.no');
+  if (field === 'observedAt') return formatDate(String(value));
+  if (field === 'grade' && typeof value === 'number') {
+    return value <= 5 ? `${value}★` : `5★ / UE${value - 5}`;
+  }
+  if (
+    field === 'gear4_state' &&
+    ['empty', 'equipped', 'available', 'unknown'].includes(String(value))
+  ) {
+    return $t(`studentScan.gearStates.${value}`);
+  }
+  return String(value);
+}
+
+async function readFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  busy.value = true;
+  error.value = '';
+  preview.value = null;
+  result.value = null;
+  fileName.value = file.name;
+  try {
+    const nextPreview = await previewScan(await file.text());
+    preview.value = nextPreview;
+    selectedIds.value = nextPreview.students
+      .filter((row) => row.canApply)
+      .map((row) => row.studentId);
+    step.value = 'review';
+    await focusStep();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : $t('studentScan.readError');
+  } finally {
+    busy.value = false;
+    input.value = '';
+  }
+}
+
+function toggleAll(event: Event): void {
+  selectedIds.value = (event.target as HTMLInputElement).checked
+    ? applicableStudents.value.map((row) => row.studentId)
+    : [];
+}
+
+async function apply(): Promise<void> {
+  if (!preview.value || !selectedStudents.value.length || busy.value) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    result.value = await applyScan(
+      preview.value,
+      selectedStudents.value.map((row) => row.studentId),
+    );
+    step.value = 'done';
+    await focusStep();
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : $t('studentScan.applyError');
+  } finally {
+    busy.value = false;
+  }
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const elements = Array.from(
+    dialogRef.value?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), summary, [tabindex="0"]',
+    ) ?? [],
+  ).filter((element) => element.getClientRects().length > 0);
+  const first = elements[0];
+  const last = elements[elements.length - 1];
+  if (!first || !last) {
+    event.preventDefault();
+    dialogRef.value?.focus();
+  } else if (
+    event.shiftKey &&
+    (document.activeElement === first || !elements.includes(document.activeElement as HTMLElement))
+  ) {
+    event.preventDefault();
+    last.focus();
+  } else if (
+    !event.shiftKey &&
+    (document.activeElement === last || !elements.includes(document.activeElement as HTMLElement))
+  ) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+onMounted(() => {
+  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  fileInputRef.value?.focus();
+});
+onUnmounted(() => previousFocus?.focus());
+</script>
+
+<template>
+  <div class="scan-backdrop" @click.self="close">
+    <section
+      ref="dialogRef"
+      class="scan-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="student-scan-title"
+      aria-describedby="student-scan-description"
+      :aria-busy="busy"
+      tabindex="-1"
+      @keydown="onKeydown"
+    >
+      <header class="scan-header">
+        <h2 id="student-scan-title">{{ $t('studentScan.title') }}</h2>
+        <button
+          class="icon-button"
+          type="button"
+          :aria-label="$t('close')"
+          :disabled="busy"
+          @click="close"
+        >
+          ×
+        </button>
+      </header>
+
+      <div class="scan-body">
+        <p id="student-scan-description" class="scan-description">
+          {{ $t('studentScan.description') }}
+        </p>
+        <div v-if="error" class="scan-error" role="alert">{{ error }}</div>
+
+        <template v-if="step === 'file' || step === 'review'">
+          <label class="file-label" for="student-scan-file">{{
+            $t('studentScan.chooseFile')
+          }}</label>
+          <input
+            id="student-scan-file"
+            ref="fileInputRef"
+            class="scan-file"
+            type="file"
+            accept=".json,application/json"
+            :disabled="busy"
+            @change="readFile"
+          />
+          <p v-if="busy" role="status">{{ $t('studentScan.reading') }}</p>
+        </template>
+
+        <template v-if="preview && step === 'review'">
+          <h3 ref="stepHeadingRef" tabindex="-1">{{ $t('studentScan.previewTitle') }}</h3>
+          <p class="file-name">{{ fileName }}</p>
+          <p class="scan-description">{{ $t('studentScan.targetNote') }}</p>
+          <dl class="scan-counts" aria-live="polite">
+            <div>
+              <dt>{{ $t('studentScan.students') }}</dt>
+              <dd>{{ preview.students.length }}</dd>
+            </div>
+            <div>
+              <dt>{{ $t('studentScan.changes') }}</dt>
+              <dd>{{ changeCount }}</dd>
+            </div>
+            <div>
+              <dt>{{ $t('studentScan.skipped') }}</dt>
+              <dd>{{ preview.skippedRows }}</dd>
+            </div>
+          </dl>
+          <div v-if="preview.warnings.length" class="scan-warnings">
+            <strong>{{ $t('studentScan.warnings') }}</strong>
+            <ul>
+              <li v-for="(warning, index) in preview.warnings" :key="index">{{ warning }}</li>
+            </ul>
+          </div>
+          <label v-if="applicableStudents.length" class="select-all">
+            <input
+              type="checkbox"
+              :checked="allSelected"
+              :indeterminate="selectedStudents.length > 0 && !allSelected"
+              :disabled="busy"
+              @change="toggleAll"
+            />
+            {{ $t('studentScan.selectAll') }}
+            <span class="muted">{{
+              $t('studentScan.selected', { count: selectedStudents.length })
+            }}</span>
+          </label>
+          <p v-if="!preview.students.length" class="empty-state">
+            {{ $t('studentScan.noStudents') }}
+          </p>
+
+          <div class="scan-students">
+            <article
+              v-for="row in preview.students"
+              :key="row.studentId"
+              class="scan-student"
+              :class="{ 'cannot-apply': !row.canApply }"
+            >
+              <div class="student-heading">
+                <label class="student-selection">
+                  <input
+                    v-model="selectedIds"
+                    type="checkbox"
+                    :value="row.studentId"
+                    :disabled="!row.canApply || busy"
+                  />
+                  <strong>{{ row.name }}</strong>
+                  <span class="student-id">#{{ row.studentId }}</span>
+                </label>
+                <span v-if="!row.canApply" class="muted">{{ $t('studentScan.cannotApply') }}</span>
+              </div>
+              <p class="observation">
+                {{ $t('studentScan.observedAt', { date: formatDate(row.observedAt) }) }}
+              </p>
+              <details v-if="row.changes.length">
+                <summary>
+                  {{ $t('studentScan.differenceCount', { count: row.changes.length }) }}
+                </summary>
+                <div class="difference-scroll">
+                  <table>
+                    <caption class="sr-only">
+                      {{
+                        $t('studentScan.differencesFor', { name: row.name })
+                      }}
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">{{ $t('studentScan.field') }}</th>
+                        <th scope="col">{{ $t('studentScan.current') }}</th>
+                        <th scope="col">{{ $t('studentScan.scanned') }}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="change in row.changes" :key="change.field">
+                        <th scope="row">{{ fieldLabel(change.field) }}</th>
+                        <td>{{ formatValue(change.before, change.field) }}</td>
+                        <td class="scanned-value">{{ formatValue(change.after, change.field) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+              <p v-else class="muted">{{ $t('studentScan.noChanges') }}</p>
+              <ul v-if="row.warnings.length" class="row-warnings">
+                <li v-for="(warning, index) in row.warnings" :key="index">{{ warning }}</li>
+              </ul>
+            </article>
+          </div>
+        </template>
+
+        <template v-if="step === 'done' && result">
+          <h3 ref="stepHeadingRef" tabindex="-1">{{ $t('studentScan.complete') }}</h3>
+          <p role="status">
+            {{ $t('studentScan.updatedCount', { count: result.updatedStudentIds.length }) }}
+          </p>
+          <p v-if="result.skippedStudentIds.length">
+            {{ $t('studentScan.skippedCount', { count: result.skippedStudentIds.length }) }}
+          </p>
+        </template>
+      </div>
+
+      <footer class="scan-footer">
+        <button type="button" class="secondary-button" :disabled="busy" @click="close">
+          {{ $t('close') }}
+        </button>
+        <button
+          v-if="step === 'review'"
+          type="button"
+          class="primary-button"
+          :disabled="busy || !selectedStudents.length"
+          @click="apply"
+        >
+          {{
+            $t(busy ? 'studentScan.applying' : 'studentScan.applySelected', {
+              count: selectedStudents.length,
+            })
+          }}
+        </button>
+      </footer>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.scan-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.65);
+}
+.scan-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 780px);
+  max-height: 90dvh;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--background-primary);
+  color: var(--text-primary);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
+}
+.scan-header,
+.scan-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 22px;
+  background: var(--background-secondary);
+}
+.scan-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-color);
+}
+.scan-header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.scan-body {
+  padding: 20px 22px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.scan-body h3 {
+  margin: 24px 0 8px;
+  font-size: 1.08rem;
+}
+.scan-description {
+  margin-top: 0;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.scan-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-color);
+}
+button {
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 3px;
+}
+.icon-button {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 1.6rem;
+  line-height: 1;
+}
+.primary-button,
+.secondary-button {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+}
+.primary-button {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: #fff;
+}
+.secondary-button {
+  background: var(--background-primary);
+  color: var(--text-primary);
+}
+.file-label {
+  display: block;
+  margin: 16px 0 8px;
+  font-weight: 600;
+}
+.scan-file {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  font: inherit;
+  color: var(--text-primary);
+}
+.scan-file::file-selector-button {
+  margin-right: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  background: var(--background-secondary);
+  cursor: pointer;
+}
+.scan-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+.scan-counts div {
+  flex: 1;
+  min-width: 100px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.scan-counts dt {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.scan-counts dd {
+  margin: 4px 0 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+.file-name {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.scan-error,
+.scan-warnings {
+  padding: 12px;
+  border-radius: 8px;
+  margin: 12px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.scan-error {
+  color: var(--text-primary);
+  border: 1px solid #d85858;
+  background: color-mix(in srgb, #d85858 12%, var(--background-primary));
+}
+.scan-warnings {
+  background: var(--background-secondary);
+  border: 1px solid var(--border-color);
+}
+.scan-warnings ul,
+.row-warnings {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+.select-all,
+.student-selection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: var(--accent-color);
+}
+.select-all {
+  flex-wrap: wrap;
+  margin: 20px 0 12px;
+}
+.scan-students {
+  display: grid;
+  gap: 10px;
+}
+.scan-student {
+  padding: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--background-secondary);
+}
+.student-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.student-selection {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.student-id {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.observation,
+.muted {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.observation {
+  margin: 8px 0;
+}
+.cannot-apply {
+  border-style: dashed;
+}
+summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 4px 0;
+}
+.difference-scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 0.85rem;
+}
+th,
+td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+thead th {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+tbody th {
+  font-weight: 500;
+}
+.scanned-value {
+  font-weight: 600;
+}
+.row-warnings {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+.empty-state {
+  padding: 24px 0;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 600px) {
+  .scan-backdrop {
+    padding: 10px;
+  }
+  .scan-modal {
+    max-height: 95dvh;
+  }
+  .scan-header,
+  .scan-footer {
+    padding: 14px;
+  }
+  .scan-body {
+    padding: 16px 14px;
+  }
+  .scan-student {
+    padding: 10px;
+  }
+  th,
+  td {
+    padding: 7px 6px;
+  }
+}
+</style>

@@ -10,6 +10,7 @@ import { SkillType, SkillTypeName, PotentialType } from '@/types/upgrade';
 import { EquipmentType } from '@/types/gear';
 import { ModalOriginRect } from '@/types/modal';
 import StarIcon from '@/components/shared/StarIcon.vue';
+import StudentScanAvailability from './StudentScanAvailability.vue';
 import { $t } from '@/locales';
 import '@/styles/studentCard.css';
 import {
@@ -26,6 +27,7 @@ const props = defineProps<{
   /** Ignore the /students eye-menu hide prefs and always show every overlay
    *  (used by DeckBuilder so its cards aren't affected by the grid's setting). */
   forceShowOverlays?: boolean;
+  showScanAvailability?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'click', payload: { student: StudentProps; originRect: ModalOriginRect | null }): void;
@@ -366,6 +368,12 @@ function handleCardClick(event: MouseEvent) {
             >
           </div>
 
+          <StudentScanAvailability
+            v-if="showScanAvailability && isOwned && !isUpcoming"
+            :availability="studentData?.scanObservation?.availability"
+            compact
+          />
+
           <!-- Bottom overlays container -->
           <div class="bottom-overlays">
             <!-- Equipment Levels -->
@@ -525,7 +533,7 @@ function handleCardClick(event: MouseEvent) {
   display: grid;
   grid-template-areas:
     'grade bond'
-    'empty level'
+    'indicator level'
     'bottom bottom';
   grid-template-rows: auto 1fr;
   grid-template-columns: 1fr auto;
