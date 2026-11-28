@@ -397,7 +397,7 @@ function handleCardClick(event: MouseEvent) {
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    stroke-width="2"
+                    stroke-width="2.4"
                     aria-hidden="true"
                   >
                     <rect x="5" y="11" width="14" height="10" rx="2" />
@@ -768,8 +768,8 @@ function handleCardClick(event: MouseEvent) {
 
 .equipment-lock {
   display: block;
-  width: 0.8em;
-  height: 0.8em;
+  width: 0.9em;
+  height: 0.9em;
 }
 
 .skill-value[title]:hover,
