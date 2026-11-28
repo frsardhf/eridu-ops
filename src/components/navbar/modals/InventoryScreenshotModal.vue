@@ -151,15 +151,14 @@ const searchResults = computed<CachedResource[]>(() => {
   if (!q) return [];
   const isEquipment = inventoryType.value === 'equipment';
   const raw = isEquipment ? getAllEquipmentFromCache() : getAllItemsFromCache();
-  // Mirror the same filter used in ResourceGrid so blueprints and other
-  // non-inventory items are excluded (avoids broken icons).
+  // Use the same inventory IDs as ResourceGrid.
   const eligible = applyFilters(raw, isEquipment ? EQUIPMENT : MATERIAL);
   return (
     (Object.values(eligible) as CachedResource[])
       .filter((item) => item.Name.toLowerCase().includes(q))
       // Keep general blueprints searchable even though SchaleDB assigns them Tier 0.
       .filter(
-        (item) => !isEquipment || (item.Tier ?? 0) > 1 || isGeneralEquipmentBlueprint(item.Id),
+        (item) => !isEquipment || (item.Tier ?? 0) >= 1 || isGeneralEquipmentBlueprint(item.Id),
       )
       .slice(0, 8)
   );
@@ -604,13 +603,13 @@ useDocumentListener('paste', onPaste);
               <div class="eg-thumb-pair">
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/items-correct-1.png"
+                  :src="GUIDE_IMGS.itemsCorrect[0]"
                   alt="Items correct 1"
                   @click="openLightbox(GUIDE_IMGS.itemsCorrect, 0)"
                 />
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/items-correct-2.png"
+                  :src="GUIDE_IMGS.itemsCorrect[1]"
                   alt="Items correct 2"
                   @click="openLightbox(GUIDE_IMGS.itemsCorrect, 1)"
                 />
@@ -620,13 +619,13 @@ useDocumentListener('paste', onPaste);
               <div class="eg-thumb-pair">
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/items-clipped-1.png"
+                  :src="GUIDE_IMGS.itemsClipped[0]"
                   alt="Items clipped 1"
                   @click="openLightbox(GUIDE_IMGS.itemsClipped, 0)"
                 />
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/items-clipped-2.png"
+                  :src="GUIDE_IMGS.itemsClipped[1]"
                   alt="Items clipped 2"
                   @click="openLightbox(GUIDE_IMGS.itemsClipped, 1)"
                 />
@@ -638,13 +637,13 @@ useDocumentListener('paste', onPaste);
               <div class="eg-thumb-pair">
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/equipment-correct-1.png"
+                  :src="GUIDE_IMGS.equipCorrect[0]"
                   alt="Equipment correct 1"
                   @click="openLightbox(GUIDE_IMGS.equipCorrect, 0)"
                 />
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/equipment-correct-2.png"
+                  :src="GUIDE_IMGS.equipCorrect[1]"
                   alt="Equipment correct 2"
                   @click="openLightbox(GUIDE_IMGS.equipCorrect, 1)"
                 />
@@ -654,13 +653,13 @@ useDocumentListener('paste', onPaste);
               <div class="eg-thumb-pair">
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/equipment-clipped-1.png"
+                  :src="GUIDE_IMGS.equipClipped[0]"
                   alt="Equipment clipped 1"
                   @click="openLightbox(GUIDE_IMGS.equipClipped, 0)"
                 />
                 <img
                   class="eg-thumb"
-                  src="/examples/scanner/equipment-clipped-2.png"
+                  :src="GUIDE_IMGS.equipClipped[1]"
                   alt="Equipment clipped 2"
                   @click="openLightbox(GUIDE_IMGS.equipClipped, 1)"
                 />

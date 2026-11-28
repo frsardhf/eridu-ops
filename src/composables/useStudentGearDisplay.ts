@@ -13,6 +13,18 @@ export function getEquipmentTypeName(type: string): string {
   return $t(`equipmentTypes.${type}`) || type;
 }
 
+export function getEquipmentDisplay(levels: EquipmentLevels | undefined, type: EquipmentType) {
+  const current = levels?.[type]?.current ?? 1;
+  const target = levels?.[type]?.target ?? current;
+  return { current, target };
+}
+
+export function getEquipmentStatusLabel(current: number, level: number, unlockLevel: number) {
+  if (current > 0) return `${$t('tier')}${current}`;
+  if (level < unlockLevel) return $t('locked');
+  return $t('empty');
+}
+
 export function useStudentGearDisplay(
   student: MaybeRefOrGetter<StudentProps>,
   gradeLevels: MaybeRefOrGetter<GradeLevels>,
@@ -40,17 +52,6 @@ export function useStudentGearDisplay(
     return iconGetEquipmentIconUrl(type, tier);
   }
 
-  function getEquipmentDisplay(type: EquipmentType): {
-    current: number;
-    target: number;
-    isSame: boolean;
-  } {
-    const levels = toValue(equipmentLevels);
-    const current = levels[type]?.current || 1;
-    const target = levels[type]?.target || 1;
-    return { current, target, isSame: current === target };
-  }
-
   function getExclusiveGearIconUrl(): string {
     return iconGetExclusiveGearIconUrl(toValue(student).Id);
   }
@@ -75,7 +76,8 @@ export function useStudentGearDisplay(
     blueStars,
     getWeaponIconUrl,
     getEquipmentIconUrl,
-    getEquipmentDisplay,
+    getEquipmentDisplay: (type: EquipmentType) =>
+      getEquipmentDisplay(toValue(equipmentLevels), type),
     getExclusiveGearIconUrl,
     getExclusiveGearDisplay,
   };

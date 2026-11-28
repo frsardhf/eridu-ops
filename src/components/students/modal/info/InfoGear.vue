@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { toRef } from 'vue';
-import { useStudentGearDisplay, getEquipmentTypeName } from '@/composables/useStudentGearDisplay';
+import { computed, toRef } from 'vue';
+import {
+  useStudentGearDisplay,
+  getEquipmentTypeName,
+  getEquipmentStatusLabel,
+} from '@/composables/useStudentGearDisplay';
 import { $t } from '@/locales';
-import { EquipmentType, EquipmentLevels, GradeLevels, ExclusiveGearLevel } from '@/types/gear';
+import { getEquipmentSlotUnlockLevel } from '@/types/gear';
+import type { EquipmentLevels, GradeLevels, ExclusiveGearLevel } from '@/types/gear';
 import { StudentProps } from '@/types/student';
 
 const props = defineProps<{
@@ -11,6 +16,10 @@ const props = defineProps<{
   equipmentLevels: EquipmentLevels;
   exclusiveGearLevel: ExclusiveGearLevel;
   hasExclusiveGear: boolean;
+  currentLevel: number;
+  maxUnlockableGearTier: number;
+  isExclusiveGearUpcoming: boolean;
+  fourthGearReady: boolean;
 }>();
 
 const {
@@ -24,28 +33,61 @@ const {
   toRef(() => props.equipmentLevels),
   toRef(() => props.exclusiveGearLevel),
 );
+const slots = computed(() =>
+  (props.student.Equipment ?? []).map((type, index) => {
+    const { current, target } = getEquipmentDisplay(type);
+    const unlockLevel = getEquipmentSlotUnlockLevel(index);
+    return {
+      type,
+      current,
+      target,
+      label: getEquipmentStatusLabel(current, props.currentLevel, unlockLevel),
+      locked: current === 0 && props.currentLevel < unlockLevel,
+      unlockLevel,
+    };
+  }),
+);
 </script>
 
 <template>
   <div class="modal-section-card">
     <div class="equipment-row">
       <div
-        v-for="type in (student?.Equipment as EquipmentType[]) || []"
-        :key="type"
+        v-for="slot in slots"
+        :key="slot.type"
         class="equipment-card"
+        :class="{ 'placeholder-card': slot.current === 0 }"
       >
-        <div class="modal-item-icon">
-          <div class="equipment-type-badge">{{ getEquipmentTypeName(type) }}</div>
+        <div class="modal-item-icon" :class="{ 'placeholder-icon': slot.current === 0 }">
+          <div class="equipment-type-badge">{{ getEquipmentTypeName(slot.type) }}</div>
           <img
-            :src="getEquipmentIconUrl(type, getEquipmentDisplay(type).current)"
-            :alt="`${getEquipmentTypeName(type)} ${$t('tier')}${getEquipmentDisplay(type).current}`"
+            v-if="slot.current > 0"
+            :src="getEquipmentIconUrl(slot.type, slot.current)"
+            :alt="slot.label"
             class="equipment-image"
             loading="lazy"
           />
-          <div class="tier-indicator">
-            {{ $t('tier') }}{{ getEquipmentDisplay(type).current }}
-            <span class="tier-target" v-if="!getEquipmentDisplay(type).isSame">
-              → {{ $t('tier') }}{{ getEquipmentDisplay(type).target }}
+          <svg
+            v-else-if="slot.locked"
+            class="lock-icon-small"
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="0 0 448 512"
+            aria-hidden="true"
+          >
+            <path
+              fill="currentColor"
+              d="M144 144v48H304V144c0-44.2-35.8-80-80-80s-80 35.8-80 80zM80 192V144C80 64.5 144.5 0 224 0s144 64.5 144 144v48h16c35.3 0 64 28.7 64 64V448c0 35.3-28.7 64-64 64H64c-35.3 0-64-28.7-64-64V256c0-35.3 28.7-64 64-64H80z"
+            />
+          </svg>
+          <div
+            class="tier-indicator"
+            :title="
+              slot.locked ? $t('equipmentUnlockLevel', { level: slot.unlockLevel }) : undefined
+            "
+          >
+            {{ slot.label }}
+            <span v-if="slot.target > slot.current" class="tier-target">
+              → {{ $t('tier') }}{{ slot.target }}
             </span>
           </div>
         </div>
@@ -75,15 +117,20 @@ const {
             </svg>
           </template>
 
-          <div class="tier-indicator" :class="{ 'placeholder-tier': !hasExclusiveGear }">
+          <div
+            class="tier-indicator"
+            :class="{ 'placeholder-tier': !hasExclusiveGear }"
+            :title="isExclusiveGearUpcoming ? $t('server.upcoming') : undefined"
+          >
             <template v-if="!hasExclusiveGear">
               {{ $t('empty') }}
             </template>
-            <template v-else-if="getExclusiveGearDisplay().isLocked">
-              {{ $t('locked') }}
-            </template>
             <template v-else>
-              {{ $t('tier') }}{{ getExclusiveGearDisplay().current }}
+              {{
+                getExclusiveGearDisplay().current > 0
+                  ? `${$t('tier')}${getExclusiveGearDisplay().current}`
+                  : $t(maxUnlockableGearTier > 0 || fourthGearReady ? 'empty' : 'locked')
+              }}
               <span class="tier-target" v-if="!getExclusiveGearDisplay().isSame">
                 → {{ $t('tier') }}{{ getExclusiveGearDisplay().target }}
               </span>

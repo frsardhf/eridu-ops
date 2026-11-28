@@ -78,6 +78,17 @@ function mountForm() {
 beforeEach(() => {
   storage.get.mockReset();
   storage.get.mockImplementation(async (id) => ({ studentId: id, isOwned: false }));
+  updateEquipmentInCache(4000, {
+    Id: 4000,
+    Name: 'Bag tier 1',
+    Category: 'Bag',
+    Tier: 1,
+    Rarity: 'N',
+    Quality: 1,
+    Icon: '',
+    Tags: [],
+    QuantityOwned: 0,
+  });
   for (let tier = 2; tier <= 7; tier++) {
     updateEquipmentInCache(1000 + tier, {
       Id: 1000 + tier,
@@ -164,6 +175,62 @@ describe('student form hydration when navigating students', () => {
 
     expect(form.gradeLevels.value).toEqual({ current: 1, target: 1 });
     expect(Object.keys(form.equipmentLevels.value)).toEqual(secondStudent.Equipment);
+  });
+
+  it('keeps confirmed empty gear and only equips a locked slot after its level gate', async () => {
+    storage.get.mockImplementation(async (id) => ({
+      studentId: id,
+      characterLevels: { current: 9, target: 10 },
+      equipmentLevels: { Bag: { current: 0, target: 0 } },
+    }));
+    const { selected, form } = mountForm();
+    selected.value = secondStudent;
+    await form.loadFromIndexedDB();
+
+    form.handleEquipmentUpdate('Bag', 1, 1);
+    expect(form.equipmentLevels.value.Bag).toEqual({ current: 0, target: 0 });
+
+    form.characterLevels.value.current = 10;
+    form.handleEquipmentUpdate('Bag', 1, 1);
+    expect(form.equipmentLevels.value.Bag).toEqual({ current: 1, target: 1 });
+    form.handleEquipmentUpdate('Bag', 0, 0);
+    expect(form.equipmentLevels.value.Bag).toEqual({ current: 0, target: 0 });
+  });
+
+  it('unlocks Unique Item T1 at exactly Bond Rank 15 and T2 at exactly 20', async () => {
+    const { form } = mountForm();
+    await form.loadFromIndexedDB();
+
+    form.bondDetailData.value.currentBond = 14;
+    expect(form.maxUnlockableGearTier.value).toBe(0);
+    form.bondDetailData.value.currentBond = 15;
+    expect(form.maxUnlockableGearTier.value).toBe(1);
+    form.bondDetailData.value.currentBond = 19;
+    expect(form.maxUnlockableGearTier.value).toBe(1);
+    form.bondDetailData.value.currentBond = 20;
+    expect(form.maxUnlockableGearTier.value).toBe(2);
+  });
+
+  it('preserves equipped Unique Item tiers after bond corrects or release metadata disagrees', async () => {
+    const { selected, form } = mountForm();
+    await form.loadFromIndexedDB();
+    selected.value = {
+      ...firstStudent,
+      Gear: { ...firstStudent.Gear, Released: [true, false, false] },
+    };
+
+    form.bondDetailData.value.currentBond = 20;
+    expect(form.isExclusiveGearUpcoming.value).toBe(true);
+    expect(form.maxUnlockableGearTier.value).toBe(0);
+
+    form.exclusiveGearLevel.value = { current: 1, target: 2 };
+    form.bondDetailData.value.currentBond = 14;
+    expect(form.isExclusiveGearUpcoming.value).toBe(false);
+    expect(form.maxUnlockableGearTier.value).toBe(1);
+    expect(form.exclusiveGearLevel.value).toEqual({ current: 1, target: 2 });
+
+    form.exclusiveGearLevel.value = { current: 2, target: 2 };
+    expect(form.maxUnlockableGearTier.value).toBe(2);
   });
 
   it('preserves stored upgrades while filling missing fields for the active student', async () => {

@@ -238,9 +238,7 @@ export function getMaterialIconSrc(
 
   // For equipment tab, check if it's a material that uses item icons
   const useItemIcon = !isEquipmentTab || isItemIconMaterial(item.material);
-  const baseUrl = useItemIcon ? 'item' : 'equipment';
-  const suffix = !useItemIcon ? '_piece' : '';
-  return `https://schaledb.com/images/${baseUrl}/icon/${item.material.Icon}${suffix}.webp`;
+  return getItemIconUrl(item.material.Icon, useItemIcon ? 'item' : 'equipment', item.material.Tier);
 }
 
 /**

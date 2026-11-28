@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue';
-import { useStudentGearDisplay, getEquipmentTypeName } from '@/composables/useStudentGearDisplay';
+import {
+  useStudentGearDisplay,
+  getEquipmentTypeName,
+  getEquipmentStatusLabel,
+} from '@/composables/useStudentGearDisplay';
 import { getMaxTierForTypeSync } from '@/lib/utils/gearMaterialUtils';
 import { clampLevelPair } from '@/lib/utils/upgradeUtils';
 import { MAX_EXCLUSIVE_GEAR_LEVEL } from '@/lib/constants/gameConstants';
 import { $t } from '@/locales';
-import { EquipmentType, EquipmentLevels, ExclusiveGearLevel } from '@/types/gear';
+import { getEquipmentSlotUnlockLevel } from '@/types/gear';
+import type { EquipmentType, EquipmentLevels, ExclusiveGearLevel } from '@/types/gear';
 import { StudentProps } from '@/types/student';
 import NumberStepper from '@/components/students/modal/shared/NumberStepper.vue';
 
@@ -14,7 +19,9 @@ const props = defineProps<{
   equipmentLevels: EquipmentLevels;
   exclusiveGearLevel: ExclusiveGearLevel;
   hasExclusiveGear: boolean;
+  currentLevel: number;
   maxUnlockableGearTier: number;
+  isExclusiveGearUpcoming: boolean;
   allGearsMaxed: boolean;
   targetGearsMaxed: boolean;
 }>();
@@ -26,21 +33,32 @@ const emit = defineEmits<{
   (e: 'toggle-max-target-gears', checked: boolean): void;
 }>();
 
-const { getEquipmentIconUrl, getExclusiveGearIconUrl, getExclusiveGearDisplay } =
-  useStudentGearDisplay(
-    toRef(() => props.student),
-    () => ({}),
-    toRef(() => props.equipmentLevels),
-    toRef(() => props.exclusiveGearLevel),
-  );
+const {
+  getEquipmentIconUrl,
+  getEquipmentDisplay,
+  getExclusiveGearIconUrl,
+  getExclusiveGearDisplay,
+} = useStudentGearDisplay(
+  toRef(() => props.student),
+  () => ({}),
+  toRef(() => props.equipmentLevels),
+  toRef(() => props.exclusiveGearLevel),
+);
 
 const equipmentStates = computed(() =>
-  (props.student?.Equipment || []).map((type) => ({
-    type,
-    current: props.equipmentLevels[type]?.current || 1,
-    target: props.equipmentLevels[type]?.target || 1,
-    max: getMaxTierForTypeSync(type),
-  })),
+  (props.student.Equipment ?? []).map((type, index) => {
+    const display = getEquipmentDisplay(type);
+    const unlockLevel = getEquipmentSlotUnlockLevel(index);
+    const max = getMaxTierForTypeSync(type);
+    return {
+      type,
+      ...display,
+      max,
+      maxCurrent: props.currentLevel < unlockLevel ? 0 : max,
+      unlockLevel,
+      label: getEquipmentStatusLabel(display.current, props.currentLevel, unlockLevel),
+    };
+  }),
 );
 
 const exclusiveGearState = computed(() => {
@@ -52,22 +70,18 @@ const exclusiveGearState = computed(() => {
   };
 });
 
-// Function to handle current level changes
-function updateEquipmentCurrent(type: string, value: number) {
-  const equipmentType = type as EquipmentType;
-  const levels = props.equipmentLevels[equipmentType];
-  if (!levels) return;
-  const result = clampLevelPair(value, levels.target, 1, getMaxTierForTypeSync(type), false);
-  if (result) emit('update-equipment', equipmentType, result.current, result.target);
+function updateEquipmentCurrent(type: EquipmentType, value: number) {
+  const state = equipmentStates.value.find((slot) => slot.type === type);
+  if (!state || !Number.isInteger(value)) return;
+  const result = clampLevelPair(value, state.target, 0, state.maxCurrent, false);
+  if (result) emit('update-equipment', type, result.current, result.target);
 }
 
-// Function to handle target level changes
-function updateEquipmentTarget(type: string, value: number) {
-  const equipmentType = type as EquipmentType;
-  const levels = props.equipmentLevels[equipmentType];
-  if (!levels) return;
-  const result = clampLevelPair(value, levels.current, 1, getMaxTierForTypeSync(type), true);
-  if (result) emit('update-equipment', equipmentType, result.current, result.target);
+function updateEquipmentTarget(type: EquipmentType, value: number) {
+  const state = equipmentStates.value.find((slot) => slot.type === type);
+  if (!state || !Number.isInteger(value)) return;
+  const result = clampLevelPair(value, state.current, state.current, state.max, true);
+  if (result) emit('update-equipment', type, result.current, result.target);
 }
 
 function updateExclusiveGearCurrent(value: number) {
@@ -77,8 +91,9 @@ function updateExclusiveGearCurrent(value: number) {
 }
 
 function updateExclusiveGearTarget(value: number) {
+  if (!Number.isInteger(value)) return;
   const current = getExclusiveGearDisplay().current;
-  const result = clampLevelPair(value, current, 0, MAX_EXCLUSIVE_GEAR_LEVEL, true);
+  const result = clampLevelPair(value, current, current, MAX_EXCLUSIVE_GEAR_LEVEL, true);
   if (result) emit('update-exclusive-gear', result.current, result.target);
 }
 </script>
@@ -121,8 +136,9 @@ function updateExclusiveGearTarget(value: number) {
         <div class="level-control">
           <NumberStepper
             :value="state.current"
-            :min="1"
-            :max="state.max"
+            :min="0"
+            :max="state.maxCurrent"
+            :disabled="state.maxCurrent === 0 && state.current === 0"
             :name="`${state.type.toLowerCase()}-current`"
             :aria-label="`${$t('currentEquipment')} ${getEquipmentTypeName(state.type)}`"
             @change="updateEquipmentCurrent(state.type, $event)"
@@ -131,17 +147,25 @@ function updateExclusiveGearTarget(value: number) {
 
         <div class="modal-item-icon">
           <img
+            v-if="state.current > 0"
             :src="getEquipmentIconUrl(state.type, state.current)"
-            :alt="`${getEquipmentTypeName(state.type)} ${$t('tier')}${state.current}`"
+            :alt="`${getEquipmentTypeName(state.type)} ${state.label}`"
             class="equipment-image"
             loading="lazy"
           />
+          <span v-else class="empty-slot-label">
+            {{
+              state.maxCurrent === 0
+                ? $t('equipmentUnlockLevel', { level: state.unlockLevel })
+                : state.label
+            }}
+          </span>
         </div>
 
         <div class="level-control">
           <NumberStepper
             :value="state.target"
-            :min="1"
+            :min="state.current"
             :max="state.max"
             variant="target"
             :name="`${state.type.toLowerCase()}-target`"
@@ -190,7 +214,9 @@ function updateExclusiveGearTarget(value: number) {
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
                 <path d="M7 11V7a5 5 0 0 1 10 0v4" />
               </svg>
-              <span class="lock-text">{{ $t('bondRequired') }}</span>
+              <span class="lock-text">
+                {{ $t(isExclusiveGearUpcoming ? 'server.upcoming' : 'bondRequired') }}
+              </span>
             </div>
           </template>
 
@@ -213,7 +239,7 @@ function updateExclusiveGearTarget(value: number) {
         <div class="level-control" :class="{ 'placeholder-control': !hasExclusiveGear }">
           <NumberStepper
             :value="exclusiveGearState.target"
-            :min="0"
+            :min="exclusiveGearState.current"
             :max="MAX_EXCLUSIVE_GEAR_LEVEL"
             variant="target"
             name="exclusive-gear-target"
@@ -235,6 +261,12 @@ function updateExclusiveGearTarget(value: number) {
 
 .equipment-item {
   position: relative;
+}
+
+.empty-slot-label {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  text-align: center;
 }
 
 /* Exclusive Gear Placeholder Styles */

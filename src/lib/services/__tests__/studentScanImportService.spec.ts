@@ -183,6 +183,108 @@ describe('student scanner preview', () => {
 });
 
 describe('student scanner apply', () => {
+  it('imports confirmed empty gear and zero talents while retaining existing targets', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      equipmentLevels: {
+        Hat: { current: 1, target: 5 },
+        Hairpin: { current: 1, target: 4 },
+        Watch: { current: 1, target: 1 },
+      },
+      potentialLevels: {
+        attack: { current: 15, target: 25 },
+        maxhp: { current: 10, target: 25 },
+        healpower: { current: 5, target: 25 },
+      },
+    });
+    const preview = await previewStudentScan(
+      scan([
+        row(10000, { level: 1, gear1: 0, gear2: 0, gear3: 1, talent_atk: 0 }),
+        row(10001, { level: 1, gear1: 0, gear2: 0, gear3: 0 }),
+      ]),
+    );
+    expect(preview.students[0].warnings).toContain(
+      'Observed level leaves gear3 locked; the tier was ignored.',
+    );
+    await applyStudentScan(preview, [10000, 10001]);
+    expect(state.forms.get(10000)?.equipmentLevels).toEqual({
+      Hat: { current: 0, target: 5 },
+      Hairpin: { current: 0, target: 4 },
+      Watch: { current: 1, target: 1 },
+    });
+    expect(state.forms.get(10000)?.potentialLevels?.attack).toEqual({ current: 0, target: 25 });
+    expect(state.forms.get(10001)?.equipmentLevels?.Hat).toEqual({ current: 0, target: 0 });
+    expect(state.forms.get(10001)?.equipmentLevels?.Watch).toEqual({ current: 0, target: 0 });
+  });
+
+  it('clears a confirmed unequipped weapon and fourth gear while keeping their upgrade targets', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      gradeLevels: { current: 8, target: 9 },
+      exclusiveGearLevel: { current: 2, target: 2 },
+      scanObservation: { observedAt: EARLY, weaponLevel: 50 },
+    });
+    const preview = await previewStudentScan(
+      scan([
+        row(
+          10000,
+          { star: 5 },
+          {
+            availability: { exclusiveWeapon: 'absent', fourthGear: 'available' },
+            missing: ['ue', 'ue_level', 'gear_bond'],
+          },
+        ),
+      ]),
+    );
+    expect(preview.students[0].changes).toEqual(
+      expect.arrayContaining([
+        { field: 'grade', before: 8, after: 5 },
+        { field: 'ue_level', before: 50, after: 0 },
+        { field: 'gear_bond', before: 2, after: 0 },
+      ]),
+    );
+    await applyStudentScan(preview, [10000]);
+    const saved = state.forms.get(10000);
+    expect(saved?.gradeLevels).toEqual({ current: 5, target: 9 });
+    expect(saved?.exclusiveGearLevel).toEqual({ current: 0, target: 2 });
+    expect(saved?.scanObservation?.weaponLevel).toBeUndefined();
+    expect(saved?.scanObservation?.availability?.fourthGear).toBe('available');
+  });
+
+  it('preserves known weapon and marker data when new evidence is contradictory or unreadable', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      gradeLevels: { current: 8, target: 9 },
+      scanObservation: {
+        observedAt: EARLY,
+        weaponLevel: 50,
+        availability: { observedAt: EARLY, fourthGear: 'available' },
+      },
+    });
+    const preview = await previewStudentScan(
+      scan([
+        row(
+          10000,
+          { star: 5, ue_level: 50 },
+          {
+            availability: { exclusiveWeapon: 'absent', fourthGear: 'unknown' },
+          },
+        ),
+      ]),
+    );
+    expect(preview.students[0].warnings).toContain(
+      'Exclusive Weapon values and availability contradict each other; the weapon was ignored.',
+    );
+    await applyStudentScan(preview, [10000]);
+    expect(state.forms.get(10000)).toMatchObject({
+      gradeLevels: { current: 8, target: 9 },
+      scanObservation: {
+        weaponLevel: 50,
+        availability: { observedAt: EARLY, fourthGear: 'available' },
+      },
+    });
+  });
+
   it('maps all supported values, preserves unrelated data and goals, floors goals at current', async () => {
     state.forms.set(10000, {
       studentId: 10000,
@@ -475,7 +577,7 @@ describe('student scanner apply', () => {
     expect(state.history).not.toHaveBeenCalled();
   });
 
-  it('replaces partial availability snapshots without freshening the previous sibling indicator', async () => {
+  it('keeps the prior sibling indicator and its capture date across partial snapshots', async () => {
     state.forms.set(10000, {
       studentId: 10000,
       scanObservation: {
@@ -492,6 +594,8 @@ describe('student scanner apply', () => {
     expect(state.forms.get(10000)?.scanObservation?.availability).toEqual({
       observedAt: new Date(LATE).toISOString(),
       unlockMystic: false,
+      fourthGear: 'available',
+      fieldObservedAt: { fourthGear: new Date(EARLY).toISOString() },
     });
     await applyStudentScan(
       await previewStudentScan(scan([row(10000, { level: 85 }, { observedAt: LATER })])),
@@ -500,7 +604,24 @@ describe('student scanner apply', () => {
     expect(state.forms.get(10000)?.scanObservation?.availability).toEqual({
       observedAt: new Date(LATE).toISOString(),
       unlockMystic: false,
+      fourthGear: 'available',
+      fieldObservedAt: { fourthGear: new Date(EARLY).toISOString() },
     });
+  });
+
+  it('clears an earlier ready-to-equip marker when a newer scan reads an equipped tier', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      exclusiveGearLevel: { current: 0, target: 2 },
+      scanObservation: {
+        observedAt: EARLY,
+        availability: { observedAt: EARLY, fourthGear: 'available' },
+      },
+    });
+    const preview = await previewStudentScan(scan([row(10000, { gear_bond: 1 })]));
+    const result = await applyStudentScan(preview, [10000]);
+    expect(result.updatedRecords[10000].exclusiveGearLevel).toEqual({ current: 1, target: 2 });
+    expect(result.updatedRecords[10000].scanObservation?.availability?.fourthGear).toBe('equipped');
   });
 
   it('applies selected rows only, and does not trust modified preview changes', async () => {

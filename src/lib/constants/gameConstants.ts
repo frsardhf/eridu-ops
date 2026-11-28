@@ -21,6 +21,8 @@ export const WEAPON_STAR_THRESHOLD = 5;
 
 // Exclusive gear level (0–2)
 export const MAX_EXCLUSIVE_GEAR_LEVEL = 2;
+export const UNIQUE_ITEM_EQUIP_BOND_RANK = 15;
+export const UNIQUE_ITEM_TIER_2_BOND_RANK = 20;
 /** Gear level >= 2 unlocks the GearPublic (Basic) skill enhancement */
 export const GEAR_UNLOCK_PUBLIC_SKILL = 2;
 /** Weapon grade >= 7 unlocks the WeaponPassive (Passive) skill enhancement */

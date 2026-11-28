@@ -66,6 +66,7 @@ export interface FormRecord {
       observedAt: string;
       unlockMystic?: boolean;
       fourthGear?: 'empty' | 'available' | 'equipped' | 'unknown';
+      fieldObservedAt?: Partial<Record<'unlockMystic' | 'fourthGear', string>>;
     };
   };
 }

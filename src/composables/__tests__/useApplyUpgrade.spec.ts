@@ -4,7 +4,7 @@ import { createApp, h, nextTick, reactive, type App } from 'vue';
 import type { ResourceProps } from '@/types/resource';
 import type { Material, SectionId } from '@/types/upgrade';
 import type { StudentProps } from '@/types/student';
-import { computeUpgradePreview } from '../useApplyUpgrade';
+import { computeUpgradePreview, getUpgradeRequirementMessages } from '../useApplyUpgrade';
 import ApplyUpgradeModal from '@/components/students/modal/ApplyUpgradeModal.vue';
 
 const data = vi.hoisted(() => ({
@@ -91,6 +91,33 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   document.body.replaceChildren();
+});
+
+describe('Apply Upgrade equipment requirements', () => {
+  it('requires enough selected student levels to first equip a locked slot', () => {
+    const state = makeState();
+    state.student.Equipment = ['Hat', 'Bag', 'Watch'];
+    state.characterLevels = { current: 9, target: 20 };
+    state.equipmentLevels = { Watch: { current: 0, target: 1 } };
+
+    expect(getUpgradeRequirementMessages(['equipment'], state)).toHaveLength(1);
+    expect(getUpgradeRequirementMessages(['equipment', 'level'], state)).toEqual([]);
+    expect(getUpgradeRequirementMessages(['level'], state)).toEqual([]);
+  });
+
+  it('requires enough current Bond Rank for the selected Unique Item tier', () => {
+    const state = {
+      ...makeState(),
+      exclusiveGearLevel: { current: 0, target: 1 },
+      maxUnlockableGearTier: 0,
+    };
+
+    expect(getUpgradeRequirementMessages(['exclusive'], state)).toHaveLength(1);
+    state.maxUnlockableGearTier = 1;
+    expect(getUpgradeRequirementMessages(['exclusive'], state)).toEqual([]);
+    state.exclusiveGearLevel.target = 2;
+    expect(getUpgradeRequirementMessages(['exclusive'], state)).toHaveLength(1);
+  });
 });
 
 describe('selected upgrade preview and affordability', () => {

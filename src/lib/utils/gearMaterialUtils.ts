@@ -79,7 +79,7 @@ export function calculateEquipmentMaterials(
   // Pre-build lookup map: "Category:Tier" -> equipment item for O(1) access.
   // Use first-match semantics (no overwrite) to mirror Array.find() behaviour,
   // since the cache may contain multiple entries per Category+Tier
-  // (e.g. blueprint piece alongside assembled item) and only the first has a Recipe.
+  // (e.g. blueprint piece alongside assembled item).
   const equipmentByTypeAndTier = new Map<string, CachedResource>();
   for (const eq of Object.values(allEquipment)) {
     if (eq.Category && typeof eq.Tier === 'number') {
@@ -90,11 +90,19 @@ export function calculateEquipmentMaterials(
     }
   }
 
-  // Map-keyed dedup: O(1) per recipe ingredient instead of O(n) .find() scan.
-  // Key = materialId only (type is always 'equipments') so identical materials
-  // from different equipment slots are accumulated into one entry here rather
-  // than waiting for consolidateAndSortMaterials at the call site.
   const byMaterialId = new Map<number, Material>();
+  function addMaterial(materialId: number, quantity: number) {
+    const existing = byMaterialId.get(materialId);
+    if (existing) {
+      existing.materialQuantity += quantity;
+      return;
+    }
+    const material = getEquipmentDataByIdSync(materialId);
+    if (!material) return;
+    const entry: Material = { material, materialQuantity: quantity, type: 'equipments' };
+    byMaterialId.set(materialId, entry);
+    materialsNeeded.push(entry);
+  }
 
   Object.entries(equipmentLevels).forEach(([type, levels]) => {
     const { current, target } = levels;
@@ -104,6 +112,12 @@ export function calculateEquipmentMaterials(
     for (let level = current; level < target; level++) {
       const nextTier = level + 1;
       const equipmentItem = equipmentByTypeAndTier.get(`${type}:${nextTier}`);
+
+      // The first equip consumes one complete item. Tier recipes start at T2.
+      if (nextTier === 1) {
+        if (equipmentItem) addMaterial(equipmentItem.Id, 1);
+        continue;
+      }
 
       const recipes = equipmentItem?.Recipe ?? null;
 
@@ -119,21 +133,7 @@ export function calculateEquipmentMaterials(
         if (!recipeId || !quantity) continue;
 
         const materialId = parseInt(recipeId.toString().substring(2));
-        const existing = byMaterialId.get(materialId);
-
-        if (existing) {
-          existing.materialQuantity += quantity;
-        } else {
-          const materialData = getEquipmentDataByIdSync(materialId);
-          if (!materialData) continue;
-          const entry: Material = {
-            material: materialData,
-            materialQuantity: quantity,
-            type: 'equipments',
-          };
-          byMaterialId.set(materialId, entry);
-          materialsNeeded.push(entry);
-        }
+        addMaterial(materialId, quantity);
       }
     }
   });

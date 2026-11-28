@@ -3,7 +3,10 @@ import { ref, computed, defineAsyncComponent, watch, toRef, CSSProperties } from
 import { useRouter } from 'vue-router';
 import { useDocumentListener } from '@/composables/dom/useDocumentListener';
 import { useTooltip } from '@/composables/useTooltip';
-import { computeUpgradePreview } from '@/composables/useApplyUpgrade';
+import {
+  computeUpgradePreview,
+  getUpgradeRequirementMessages,
+} from '@/composables/useApplyUpgrade';
 import { $t } from '@/locales';
 import { studentDataStore } from '@/lib/stores/studentStore';
 import { useStudentOwnership } from '@/lib/hooks/useStudentOwnership';
@@ -210,6 +213,7 @@ const {
   targetGearsMaxed,
   hasExclusiveGear,
   maxUnlockableGearTier,
+  isExclusiveGearUpcoming,
   handleEquipmentUpdate,
   handleGradeUpdate,
   handleGradeInfoUpdate,
@@ -364,12 +368,17 @@ function applyMaterialDelta(snapshot: Material[], afterMap: Map<number, number>)
 }
 
 function doApplyUpgrade(selectedIds: SectionId[]) {
-  if (
-    !isOwned.value ||
-    !selectedIds.length ||
-    computePreview(selectedIds).insufficientList.length > 0
-  )
-    return;
+  const student = displayedStudent.value;
+  if (!student || !isOwned.value || !selectedIds.length) return;
+  const requirements = getUpgradeRequirementMessages(selectedIds, {
+    student,
+    characterLevels: characterLevels.value,
+    equipmentLevels: equipmentLevels.value,
+    exclusiveGearLevel: exclusiveGearLevel.value,
+    maxUnlockableGearTier: maxUnlockableGearTier.value,
+    isExclusiveGearUpcoming: isExclusiveGearUpcoming.value,
+  });
+  if (requirements.length || computePreview(selectedIds).insufficientList.length) return;
 
   // 0. Snapshot XP costs BEFORE levels change (step 2 sets current = target)
   const charXpCost = selectedIds.includes('level')
@@ -729,7 +738,10 @@ watch(
               <div :key="activeTabTransitionKey" class="tab-pane-state">
                 <template v-if="activeTab === 'info'">
                   <div class="tab-pane-scroll tab-pane-scroll--info">
-                    <StudentScanAvailability :availability="scanAvailability" />
+                    <StudentScanAvailability
+                      :availability="scanAvailability"
+                      :current-fourth-gear-tier="exclusiveGearLevel.current"
+                    />
                     <InfoSkills :student="activeStyleStudent!" :skill-levels="skillLevels" />
 
                     <InfoWeapon
@@ -745,6 +757,10 @@ watch(
                       :equipment-levels="equipmentLevels"
                       :exclusive-gear-level="exclusiveGearLevel"
                       :has-exclusive-gear="hasExclusiveGear"
+                      :current-level="characterLevels.current"
+                      :max-unlockable-gear-tier="maxUnlockableGearTier"
+                      :is-exclusive-gear-upcoming="isExclusiveGearUpcoming"
+                      :fourth-gear-ready="scanAvailability?.fourthGear === 'available'"
                     />
                   </div>
                 </template>
@@ -805,7 +821,9 @@ watch(
                       :equipment-levels="equipmentLevels"
                       :exclusive-gear-level="exclusiveGearLevel"
                       :has-exclusive-gear="hasExclusiveGear"
+                      :current-level="characterLevels.current"
                       :max-unlockable-gear-tier="maxUnlockableGearTier"
+                      :is-exclusive-gear-upcoming="isExclusiveGearUpcoming"
                       :all-gears-maxed="allGearsMaxed"
                       :target-gears-maxed="targetGearsMaxed"
                       @update-equipment="handleEquipmentUpdate"
@@ -858,6 +876,8 @@ watch(
       :equipment-levels="equipmentLevels"
       :grade-levels="gradeLevels"
       :exclusive-gear-level="exclusiveGearLevel"
+      :max-unlockable-gear-tier="maxUnlockableGearTier"
+      :is-exclusive-gear-upcoming="isExclusiveGearUpcoming"
       :compute-preview="computePreview"
       @apply="doApplyUpgrade"
       @close="showApplyModal = false"

@@ -195,12 +195,12 @@ function buildPatchFromFields(): BulkFormPatch {
     skillExtraPassiveTarget: targets
       ? parseOptionalInt(fv.skillExtraPassiveTarget, 1, MAX_SKILL_LEVEL)
       : null,
-    equipmentTierSlot1: parseOptionalInt(fv.equipmentTierSlot1, 1, 10),
-    equipmentTargetSlot1: targets ? parseOptionalInt(fv.equipmentTargetSlot1, 1, 10) : null,
-    equipmentTierSlot2: parseOptionalInt(fv.equipmentTierSlot2, 1, 10),
-    equipmentTargetSlot2: targets ? parseOptionalInt(fv.equipmentTargetSlot2, 1, 10) : null,
-    equipmentTierSlot3: parseOptionalInt(fv.equipmentTierSlot3, 1, 10),
-    equipmentTargetSlot3: targets ? parseOptionalInt(fv.equipmentTargetSlot3, 1, 10) : null,
+    equipmentTierSlot1: parseOptionalInt(fv.equipmentTierSlot1, 0, 10),
+    equipmentTargetSlot1: targets ? parseOptionalInt(fv.equipmentTargetSlot1, 0, 10) : null,
+    equipmentTierSlot2: parseOptionalInt(fv.equipmentTierSlot2, 0, 10),
+    equipmentTargetSlot2: targets ? parseOptionalInt(fv.equipmentTargetSlot2, 0, 10) : null,
+    equipmentTierSlot3: parseOptionalInt(fv.equipmentTierSlot3, 0, 10),
+    equipmentTargetSlot3: targets ? parseOptionalInt(fv.equipmentTargetSlot3, 0, 10) : null,
     gradeLevel: parseOptionalInt(fv.gradeLevel, 1, MAX_GRADE),
     potentialLevel: parseOptionalInt(fv.potentialLevel, 0, MAX_POTENTIAL_LEVEL),
   };
@@ -256,11 +256,10 @@ function closeIfBackdrop(event: MouseEvent) {
   }
 }
 
-function parseOptionalInt(value: string, min: number, max: number): number | null {
-  const raw = value;
-  if (!raw) return null;
+function parseOptionalInt(value: string | number, min: number, max: number): number | null {
+  if (value === '') return null;
 
-  const parsed = Number(raw);
+  const parsed = Number(value);
   if (!Number.isFinite(parsed)) return null;
 
   const floored = Math.floor(parsed);
@@ -726,16 +725,16 @@ async function submitBulkModify() {
                 <input
                   v-model="fieldValues.equipmentTierSlot1"
                   type="number"
-                  min="1"
+                  min="0"
                   max="10"
-                  placeholder="1-10"
+                  placeholder="0-10"
                 />
                 <span v-if="enableTargets" class="field-arrow">→</span>
                 <input
                   v-if="enableTargets"
                   v-model="fieldValues.equipmentTargetSlot1"
                   type="number"
-                  min="1"
+                  min="0"
                   max="10"
                   placeholder="Target"
                   class="target-input"
@@ -750,16 +749,16 @@ async function submitBulkModify() {
                 <input
                   v-model="fieldValues.equipmentTierSlot2"
                   type="number"
-                  min="1"
+                  min="0"
                   max="10"
-                  placeholder="1-10"
+                  placeholder="0-10"
                 />
                 <span v-if="enableTargets" class="field-arrow">→</span>
                 <input
                   v-if="enableTargets"
                   v-model="fieldValues.equipmentTargetSlot2"
                   type="number"
-                  min="1"
+                  min="0"
                   max="10"
                   placeholder="Target"
                   class="target-input"
@@ -774,16 +773,16 @@ async function submitBulkModify() {
                 <input
                   v-model="fieldValues.equipmentTierSlot3"
                   type="number"
-                  min="1"
+                  min="0"
                   max="10"
-                  placeholder="1-10"
+                  placeholder="0-10"
                 />
                 <span v-if="enableTargets" class="field-arrow">→</span>
                 <input
                   v-if="enableTargets"
                   v-model="fieldValues.equipmentTargetSlot3"
                   type="number"
-                  min="1"
+                  min="0"
                   max="10"
                   placeholder="Target"
                   class="target-input"

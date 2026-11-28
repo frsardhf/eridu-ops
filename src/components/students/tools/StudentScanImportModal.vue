@@ -87,6 +87,10 @@ function formatValue(value: number | boolean | string | null, field: string): st
   if (field === 'grade' && typeof value === 'number') {
     return value <= 5 ? `${value}★` : `5★ / UE${value - 5}`;
   }
+  if (typeof value === 'number' && ['gear1', 'gear2', 'gear3', 'gear_bond'].includes(field)) {
+    return value === 0 ? $t('studentScan.gearStates.empty') : `T${value}`;
+  }
+  if (field === 'ue_level' && value === 0) return $t('studentScan.gearStates.empty');
   if (
     field === 'gear4_state' &&
     ['empty', 'equipped', 'available', 'unknown'].includes(String(value))

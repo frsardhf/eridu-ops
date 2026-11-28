@@ -2,6 +2,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import InventoryScreenshotModal from '../InventoryScreenshotModal.vue';
+import { saveEquipmentInventory } from '@/lib/services/studentPersistenceService';
+
+const inventory = vi.hoisted(() => ({
+  equipment: {
+    1000: {
+      Id: 1000,
+      Name: 'Plain Baseball Cap',
+      Category: 'Hat',
+      Tier: 1,
+      Icon: 'equipment_icon_hat_tier1',
+      QuantityOwned: 0,
+    },
+  },
+}));
 
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/lib/hooks/useAnalytics', () => ({ useAnalytics: () => ({ track: vi.fn() }) }));
@@ -11,13 +25,12 @@ vi.mock('@/lib/services/studentPersistenceService', () => ({
 }));
 vi.mock('@/lib/stores/resourceCacheStore', () => ({
   getAllItemsFromCache: () => ({}),
-  getAllEquipmentFromCache: () => ({}),
+  getAllEquipmentFromCache: () => inventory.equipment,
   updateItemInCache: vi.fn(),
   updateEquipmentInCache: vi.fn(),
   getResourceDataByIdSync: () => null,
-  getEquipmentDataByIdSync: () => null,
+  getEquipmentDataByIdSync: (id: number) => (id === 1000 ? inventory.equipment[1000] : null),
 }));
-vi.mock('@/lib/utils/filterUtils', () => ({ applyFilters: () => [] }));
 vi.mock('@/components/inventory/ResourceCard.vue', () => ({ default: { render: () => null } }));
 
 const reportId = 'a'.repeat(32);
@@ -35,11 +48,12 @@ function control<T extends HTMLElement>(selector: string): T {
   return element;
 }
 
-async function mount() {
+async function mount(type: 'items' | 'equipment' = 'items') {
   root = document.createElement('div');
   app = createApp(InventoryScreenshotModal);
   app.mount(root);
-  control<HTMLButtonElement>('.type-btn').click();
+  const typeButtons = root.querySelectorAll<HTMLButtonElement>('.type-btn');
+  typeButtons[type === 'equipment' ? 1 : 0].click();
   await settle();
 }
 
@@ -80,6 +94,39 @@ beforeEach(async () => {
     },
   );
   await mount();
+});
+
+describe('T1 equipment inventory', () => {
+  it.each(['1000', '999'])('saves the complete item from scan result %s', async (itemId) => {
+    app.unmount();
+    await mount('equipment');
+    vi.mocked(saveEquipmentInventory).mockClear().mockResolvedValue(true);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [{ itemId, rarity: 'N', quantity: 7, confidence: 0.7, row: 0, col: 0 }],
+      }),
+    });
+    await scan();
+
+    if (itemId !== '1000') {
+      control<HTMLButtonElement>('.card-edit-btn').click();
+      await settle();
+      const search = control<HTMLInputElement>('.item-search-input');
+      search.value = 'Baseball Cap';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+      expect(control('.item-search-option').textContent).toContain('Plain Baseball Cap');
+      expect(control<HTMLImageElement>('.search-opt-icon').src).toMatch(/tier1\.webp$/);
+      control('.item-search-option').click();
+      await settle();
+    }
+
+    control<HTMLButtonElement>('.apply-btn').click();
+    await settle();
+    expect(saveEquipmentInventory).toHaveBeenCalledOnce();
+    expect(saveEquipmentInventory).toHaveBeenCalledWith({ 1000: 7 });
+  });
 });
 
 afterEach(() => {

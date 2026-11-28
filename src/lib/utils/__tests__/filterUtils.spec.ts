@@ -19,6 +19,7 @@ const items: Record<string, ResourceProps> = {
   '23': res({ Id: 23, Category: 'CharacterExpGrowth', SubCategory: 'BookItem' }),
   '100': res({ Id: 100, Category: 'Misc', SubCategory: 'Artifact' }),
   '200': res({ Id: 200, Category: 'Exp' }),
+  '1000': res({ Id: 1000, Category: 'Hat', Tier: 1 }),
   '1008': res({ Id: 1008, Category: 'Hat', RecipeCost: 150000 }),
   '501000': res({ Id: 501000, Category: 'Hat', Tier: 0 }),
 };
@@ -58,8 +59,8 @@ describe('applyFilters', () => {
     expect(Object.keys(out)).toEqual(['5']);
   });
 
-  it('includes general equipment blueprints by id', () => {
-    expect(Object.keys(applyFilters(items, EQUIPMENT))).toContain('501000');
+  it('includes complete T1 gear, tier blueprints, XP stones, and general blueprints', () => {
+    expect(Object.keys(applyFilters(items, EQUIPMENT))).toEqual(['200', '1000', '1008', '501000']);
   });
 
   it('ignores empty/undefined criteria', () => {

@@ -7,7 +7,12 @@ import { getStudentCollectionUrl, getBondIconUrl } from '@/lib/utils/iconUtils';
 import { getMaxTierForTypeSync } from '@/lib/utils/gearMaterialUtils';
 import { useCardOverlayPrefs } from '@/lib/hooks/useCardOverlayPrefs';
 import { SkillType, SkillTypeName, PotentialType } from '@/types/upgrade';
-import { EquipmentType } from '@/types/gear';
+import { getEquipmentSlotUnlockLevel, type EquipmentType } from '@/types/gear';
+import {
+  getEquipmentDisplay,
+  getEquipmentStatusLabel,
+  getEquipmentTypeName,
+} from '@/composables/useStudentGearDisplay';
 import { ModalOriginRect } from '@/types/modal';
 import StarIcon from '@/components/shared/StarIcon.vue';
 import StudentScanAvailability from './StudentScanAvailability.vue';
@@ -153,33 +158,25 @@ const studentEquipment = computed(() => {
   return props.student.Equipment || [];
 });
 
-function formatEquipmentTier(value: number | undefined): string {
-  if (!value) return '1';
-  return value.toString();
-}
-
-const hasAnyEquipmentDifference = computed(() => {
-  if (!studentData.value?.equipmentLevels) return false;
-
-  const equipmentLevels = studentData.value.equipmentLevels;
-
-  for (const type of studentEquipment.value) {
-    const equipment = equipmentLevels[type as EquipmentType];
-    if (
-      equipment?.current !== equipment?.target &&
-      equipment?.current !== undefined &&
-      equipment?.target !== undefined
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-});
-
-const displayEquipment = computed(() => {
-  return studentEquipment.value;
-});
+const displayEquipment = computed(() =>
+  studentEquipment.value.map((type, index) => {
+    const { current, target } = getEquipmentDisplay(studentData.value?.equipmentLevels, type);
+    const level = studentData.value?.characterLevels?.current ?? 1;
+    const unlockLevel = getEquipmentSlotUnlockLevel(index);
+    return {
+      type,
+      current,
+      target,
+      currentLabel: getEquipmentStatusLabel(current, level, unlockLevel),
+      targetLabel: getEquipmentStatusLabel(target, unlockLevel, unlockLevel),
+      unlockLevel,
+      locked: current === 0 && level < unlockLevel,
+    };
+  }),
+);
+const hasAnyEquipmentDifference = computed(() =>
+  displayEquipment.value.some(({ current, target }) => current !== target),
+);
 
 const hasEquipmentData = computed(() => {
   return (
@@ -371,6 +368,7 @@ function handleCardClick(event: MouseEvent) {
           <StudentScanAvailability
             v-if="showScanAvailability && isOwned && !isUpcoming"
             :availability="studentData?.scanObservation?.availability"
+            :current-fourth-gear-tier="studentData?.exclusiveGearLevel?.current"
             compact
           />
 
@@ -383,22 +381,40 @@ function handleCardClick(event: MouseEvent) {
             >
               <div class="equipment-row">
                 <span
-                  v-for="type in displayEquipment"
-                  :key="type"
+                  v-for="slot in displayEquipment"
+                  :key="slot.type"
                   class="equipment-value"
-                  :title="type + ' Equipment Level'"
+                  :aria-label="slot.currentLabel"
+                  :title="
+                    slot.locked
+                      ? `${getEquipmentTypeName(slot.type)} · ${$t('equipmentUnlockLevel', { level: slot.unlockLevel })}`
+                      : `${getEquipmentTypeName(slot.type)} · ${slot.currentLabel}`
+                  "
                 >
-                  {{ formatEquipmentTier(studentData?.equipmentLevels?.[type]?.current) }}
+                  <svg
+                    v-if="slot.locked"
+                    class="equipment-lock"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    aria-hidden="true"
+                  >
+                    <rect x="5" y="11" width="14" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                  <template v-else>{{ slot.current || '–' }}</template>
                 </span>
               </div>
               <div class="equipment-row" v-if="hasAnyEquipmentDifference">
                 <span
-                  v-for="type in displayEquipment"
-                  :key="`target-${type}`"
+                  v-for="slot in displayEquipment"
+                  :key="`target-${slot.type}`"
                   class="equipment-value target-value"
-                  :title="'Target ' + type + ' Equipment Level'"
+                  :aria-label="slot.targetLabel"
+                  :title="`${$t('targetEquipment')} ${getEquipmentTypeName(slot.type)} · ${slot.targetLabel}`"
                 >
-                  {{ formatEquipmentTier(studentData?.equipmentLevels?.[type]?.target) }}
+                  {{ slot.target || '–' }}
                 </span>
               </div>
             </div>
@@ -743,6 +759,11 @@ function handleCardClick(event: MouseEvent) {
   display: inline-block;
   box-sizing: border-box;
   transition: background 0.15s;
+}
+
+.equipment-lock {
+  width: 0.8em;
+  height: 0.8em;
 }
 
 .skill-value[title]:hover,

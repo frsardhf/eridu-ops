@@ -1,6 +1,7 @@
 import { FormRecord, db } from '@/lib/db/database';
 import { buildDefaultFormData } from '@/lib/services/studentFormService';
 import { StudentProps } from '@/types/student';
+import { getEquipmentSlotUnlockLevel } from '@/types/gear';
 import { DEFAULT_SKILL_LEVELS, DEFAULT_POTENTIAL_LEVELS } from '@/types/upgrade';
 import { DEFAULT_BOND_DETAIL } from '@/types/gift';
 import { recordPlanHistoryEvent } from './planHistoryService';
@@ -297,12 +298,19 @@ function applyPatchToForm(
   ];
   const equipmentLevels = next.equipmentLevels ?? {};
   slotPatches.forEach((slot, index) => {
-    if (slot.current !== null && equipmentTypes[index]) {
-      equipmentLevels[equipmentTypes[index]] = {
-        current: slot.current,
-        target: slot.target ?? slot.current,
-      };
-    }
+    const type = equipmentTypes[index];
+    if (!type || (slot.current === null && slot.target === null)) return;
+    const previous = equipmentLevels[type];
+    const locked = (next.characterLevels?.current ?? 1) < getEquipmentSlotUnlockLevel(index);
+    const previousCurrent = previous?.current ?? 1;
+    const requestedCurrent = locked && (slot.current ?? 0) > previousCurrent ? null : slot.current;
+    if (requestedCurrent === null && slot.target === null) return;
+    const current = requestedCurrent ?? previousCurrent;
+    const target = Math.max(
+      current,
+      slot.target ?? requestedCurrent ?? previous?.target ?? current,
+    );
+    equipmentLevels[type] = { current, target };
   });
   next.equipmentLevels = equipmentLevels;
 

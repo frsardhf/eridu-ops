@@ -17,6 +17,7 @@ import {
   GradeLevels,
   GradeInfos,
   ExclusiveGearLevel,
+  getEquipmentSlotUnlockLevel,
 } from '../../types/gear';
 import {
   BondDetailDataProps,
@@ -37,6 +38,8 @@ import {
   MAX_BOND_LEVEL,
   MAX_GRADE,
   MAX_EXCLUSIVE_GEAR_LEVEL,
+  UNIQUE_ITEM_EQUIP_BOND_RANK,
+  UNIQUE_ITEM_TIER_2_BOND_RANK,
 } from '../constants/gameConstants';
 import { calculateGiftStackExp, computeCafeDays, computeCafeExp } from '../utils/bondExpUtils';
 import { getAllItemsFromCache, getResourceDataByIdSync } from '../stores/resourceCacheStore';
@@ -52,6 +55,8 @@ import { useDebouncedFormPersistence } from './useDebouncedFormPersistence';
 import bondData from '../../data/data.json';
 import type { PlanHistorySource } from '../db/database';
 import { isUpgradePlanActive } from '../utils/studentPlanningUtils';
+import { currentGameServer } from '../stores/uiPrefsStore';
+import { isUniqueItemUpcomingOnServer } from '../utils/studentAvailabilityUtils';
 
 /**
  * Consolidated per-student form hook.
@@ -327,17 +332,19 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     return !!(gear && Object.keys(gear).length > 0);
   });
 
-  // Bond gates for exclusive weapon unlocks read from local bondDetailData so
-  // they react immediately to inline edits (the predecessor useStudentGear
-  // pulled from studentDataStore, which lagged behind the local ref).
-  const canUnlockT1 = computed(() => bondDetailData.value.currentBond > 15);
-  const canUnlockT2 = computed(() => bondDetailData.value.currentBond >= 20);
+  const isExclusiveGearUpcoming = computed(
+    () =>
+      !(exclusiveGearLevel.value.current ?? 0) &&
+      isUniqueItemUpcomingOnServer(student()?.Gear, currentGameServer.value),
+  );
 
   const maxUnlockableGearTier = computed(() => {
-    if (!hasExclusiveGear.value) return 0;
-    if (canUnlockT2.value) return 2;
-    if (canUnlockT1.value) return 1;
-    return 0;
+    const equipped = exclusiveGearLevel.value.current ?? 0;
+    if (!hasExclusiveGear.value || isExclusiveGearUpcoming.value) return equipped;
+    const bond = bondDetailData.value.currentBond;
+    if (bond >= UNIQUE_ITEM_TIER_2_BOND_RANK) return MAX_EXCLUSIVE_GEAR_LEVEL;
+    if (bond >= UNIQUE_ITEM_EQUIP_BOND_RANK) return Math.max(equipped, 1);
+    return equipped;
   });
 
   // --- XP / Bond computeds ---
@@ -519,14 +526,14 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
 
   // --- Gear handlers ---
   function handleEquipmentUpdate(type: EquipmentType, current: number, target: number) {
+    const slot = student()?.Equipment?.indexOf(type) ?? -1;
+    if (slot < 0 || !Number.isInteger(current) || !Number.isInteger(target)) return;
     const max = getMaxTierForTypeSync(type);
-    if (current < 1 || current > max || target < current || target > max) return;
-    if (!equipmentLevels.value[type]) {
-      console.error('Equipment type not found in levels:', type);
+    if (current < 0 || current > max || target < current || target > max) return;
+    const previous = equipmentLevels.value[type]?.current ?? 1;
+    if (current > previous && characterLevels.value.current < getEquipmentSlotUnlockLevel(slot))
       return;
-    }
-    equipmentLevels.value[type].current = current;
-    equipmentLevels.value[type].target = target;
+    equipmentLevels.value[type] = { current, target };
   }
 
   function handleGradeUpdate(current: number, target: number) {
@@ -544,6 +551,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   }
 
   function handleExclusiveGearUpdate(current: number, target: number) {
+    if (!Number.isInteger(current) || !Number.isInteger(target)) return;
     const max = maxUnlockableGearTier.value;
     current = Math.min(Math.max(0, current), max);
     target = Math.min(Math.max(current, target), MAX_EXCLUSIVE_GEAR_LEVEL);
@@ -552,13 +560,14 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   }
 
   function toggleMaxAllGears(checked: boolean) {
-    (student()?.Equipment ?? []).forEach((type) => {
+    (student()?.Equipment ?? []).forEach((type, index) => {
       const max = getMaxTierForTypeSync(type);
-      equipmentLevels.value[type as EquipmentType] = checked
-        ? { current: max, target: max }
-        : { current: 1, target: 1 };
+      const unlocked = characterLevels.value.current >= getEquipmentSlotUnlockLevel(index);
+      const previous = equipmentLevels.value[type]?.current ?? 1;
+      const current = unlocked ? (checked ? max : Math.min(previous, 1)) : previous;
+      equipmentLevels.value[type] = { current, target: checked ? Math.max(current, max) : current };
     });
-    allGearsMaxed.value = checked;
+    allGearsMaxed.value = checkAllGearsMaxed();
     targetGearsMaxed.value = checked;
     saveToIndexedDB();
   }
@@ -884,6 +893,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     // --- Gear-derived ---
     hasExclusiveGear,
     maxUnlockableGearTier,
+    isExclusiveGearUpcoming,
 
     // --- Material aggregates ---
     allMaterialsNeeded,

@@ -36,10 +36,20 @@ import {
   CharacterLevels,
   SectionId,
 } from '@/types/upgrade';
-import type { EquipmentLevels, GradeLevels, ExclusiveGearLevel } from '@/types/gear';
+import {
+  getEquipmentSlotUnlockLevel,
+  type EquipmentLevels,
+  type GradeLevels,
+  type ExclusiveGearLevel,
+} from '@/types/gear';
 import { getEquipmentTypeName } from '@/composables/useStudentGearDisplay';
 import { StudentProps } from '@/types/student';
-import { WEAPON_STAR_THRESHOLD as GRADE_THRESHOLD } from '@/lib/constants/gameConstants';
+import {
+  MAX_EXCLUSIVE_GEAR_LEVEL,
+  UNIQUE_ITEM_EQUIP_BOND_RANK,
+  UNIQUE_ITEM_TIER_2_BOND_RANK,
+  WEAPON_STAR_THRESHOLD as GRADE_THRESHOLD,
+} from '@/lib/constants/gameConstants';
 
 type ApplyUpgradeProps = {
   student: StudentProps;
@@ -50,6 +60,48 @@ type ApplyUpgradeProps = {
   gradeLevels: GradeLevels;
   exclusiveGearLevel: ExclusiveGearLevel;
 };
+
+/** Requirements for equipping the selected targets at the level that will be applied. */
+export function getUpgradeRequirementMessages(
+  selected: readonly SectionId[],
+  state: Pick<
+    ApplyUpgradeProps,
+    'student' | 'characterLevels' | 'equipmentLevels' | 'exclusiveGearLevel'
+  > & {
+    maxUnlockableGearTier?: number;
+    isExclusiveGearUpcoming?: boolean;
+  },
+): string[] {
+  const messages: string[] = [];
+  if (selected.includes('equipment')) {
+    const level = selected.includes('level')
+      ? state.characterLevels.target
+      : state.characterLevels.current;
+    const neededLevel = (state.student.Equipment ?? []).reduce((required, type, index) => {
+      const gear = state.equipmentLevels[type];
+      return gear?.current === 0 && gear.target > 0
+        ? Math.max(required, getEquipmentSlotUnlockLevel(index))
+        : required;
+    }, 1);
+    if (neededLevel > level) {
+      messages.push(`${$t('gears')} · ${$t('equipmentUnlockLevel', { level: neededLevel })}`);
+    }
+  }
+
+  const gearTier = state.exclusiveGearLevel.target ?? 0;
+  if (selected.includes('exclusive') && gearTier > (state.maxUnlockableGearTier ?? gearTier)) {
+    const requirement = state.isExclusiveGearUpcoming
+      ? $t('server.upcoming')
+      : $t('bondGearUnlockLevel', {
+          level:
+            gearTier >= MAX_EXCLUSIVE_GEAR_LEVEL
+              ? UNIQUE_ITEM_TIER_2_BOND_RANK
+              : UNIQUE_ITEM_EQUIP_BOND_RANK,
+        });
+    messages.push(`${$t('exclusiveGear')} · ${requirement}`);
+  }
+  return messages;
+}
 
 /** Builds the preview and affordability check from the same selected sections. */
 export function computeUpgradePreview(

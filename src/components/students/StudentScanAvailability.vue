@@ -5,22 +5,13 @@ import type { FormRecord } from '@/lib/db/database';
 
 const props = defineProps<{
   availability?: NonNullable<FormRecord['scanObservation']>['availability'];
+  currentFourthGearTier?: number;
   compact?: boolean;
 }>();
 
-const updates = computed(() => {
-  const items: Array<{ label: string; symbol: string }> = [];
-  if (props.availability?.unlockMystic) {
-    items.push({ label: $t('studentScan.unlockMystic'), symbol: '✦' });
-  }
-  if (props.availability?.fourthGear === 'available') {
-    items.push({ label: $t('studentScan.fourthGearAvailable'), symbol: '4' });
-  }
-  return items;
-});
-
-const observed = computed(() => {
-  const date = new Date(props.availability?.observedAt ?? '');
+function observedDate(field: 'unlockMystic' | 'fourthGear'): string {
+  const availability = props.availability;
+  const date = new Date(availability?.fieldObservedAt?.[field] ?? availability?.observedAt ?? '');
   return Number.isFinite(date.valueOf())
     ? $t('studentScan.observedAt', {
         date: new Intl.DateTimeFormat(undefined, {
@@ -29,6 +20,30 @@ const observed = computed(() => {
         }).format(date),
       })
     : '';
+}
+
+const updates = computed(() => {
+  const items: Array<{ label: string; symbol: string; observed: string }> = [];
+  if (props.availability?.unlockMystic) {
+    items.push({
+      label: $t('studentScan.unlockMystic'),
+      symbol: '✦',
+      observed: observedDate('unlockMystic'),
+    });
+  }
+  if (props.availability?.fourthGear === 'available' && !props.currentFourthGearTier) {
+    items.push({
+      label: $t('studentScan.fourthGearAvailable'),
+      symbol: '4',
+      observed: observedDate('fourthGear'),
+    });
+  }
+  return items;
+});
+
+const observed = computed(() => {
+  const date = updates.value[0]?.observed ?? '';
+  return updates.value.every((update) => update.observed === date) ? date : '';
 });
 </script>
 
@@ -49,12 +64,15 @@ const observed = computed(() => {
           class="scan-availability-icon"
           role="img"
           :aria-label="update.label"
-          :title="[update.label, observed].filter(Boolean).join('\n')"
+          :title="[update.label, update.observed].filter(Boolean).join('\n')"
           >{{ update.symbol }}</span
         >
         <template v-else>
           <span class="scan-availability-icon" aria-hidden="true">{{ update.symbol }}</span>
           <span>{{ update.label }}</span>
+          <span v-if="!observed && update.observed" class="scan-availability-date">{{
+            update.observed
+          }}</span>
         </template>
       </li>
     </ul>
@@ -84,7 +102,8 @@ const observed = computed(() => {
   font-size: 0.82rem;
 }
 
-.scan-availability-heading span {
+.scan-availability-heading span,
+.scan-availability-date {
   color: var(--text-secondary);
   font-size: 0.75rem;
 }

@@ -13,11 +13,15 @@ import {
 import { buildDefaultFormData } from './studentFormService';
 import { recordPlanHistoryEvent } from './planHistoryService';
 import type { StudentProps } from '@/types/student';
-import type { EquipmentType } from '@/types/gear';
+import { getEquipmentSlotUnlockLevel, type EquipmentType } from '@/types/gear';
 import type { PotentialType, SkillType } from '@/types/upgrade';
 
 type DisplayValue = number | boolean | string;
 type Availability = NonNullable<NonNullable<FormRecord['scanObservation']>['availability']>;
+const AVAILABILITY_FIELDS = [
+  ['unlockMystic', 'mystic_marker'],
+  ['fourthGear', 'gear4_state'],
+] as const;
 
 export interface StudentScanImportChange {
   field: string;
@@ -48,7 +52,8 @@ interface Observation {
   student: StudentProps;
   observedAt: string;
   values: Record<string, number>;
-  availability: Partial<Omit<Availability, 'observedAt'>>;
+  availability: Pick<Availability, 'unlockMystic' | 'fourthGear'>;
+  weaponAbsent?: true;
   warnings: string[];
 }
 
@@ -157,9 +162,9 @@ function parseObservation(
   read('level', 1, MAX_LEVEL);
   read('bond', 1, MAX_BOND_LEVEL);
   read('star', Math.max(1, student.StarGrade), WEAPON_STAR_THRESHOLD);
-  read('ue', 1, MAX_GRADE - WEAPON_STAR_THRESHOLD);
-  read('ue_level', 1, 100);
-  read('gear_bond', 1, MAX_EXCLUSIVE_GEAR_LEVEL);
+  read('ue', 0, MAX_GRADE - WEAPON_STAR_THRESHOLD);
+  read('ue_level', 0, 100);
+  read('gear_bond', 0, MAX_EXCLUSIVE_GEAR_LEVEL);
   for (const [key, type] of SKILLS) {
     const fallback = type === 'Ex' ? MAX_EX_SKILL_LEVEL : MAX_SKILL_LEVEL;
     const catalogMax = student.Skills?.[type]?.Parameters?.[0]?.length;
@@ -169,26 +174,25 @@ function parseObservation(
   for (let index = 0; index < 3; index++) {
     const key = `gear${index + 1}`;
     const type = student.Equipment?.[index];
-    const max = type ? maxTiers.get(type) : undefined;
-    if (max !== undefined) read(key, 1, max);
-    else if (!blocked(key) && Object.hasOwn(current, key))
+    if (blocked(key) || !Object.hasOwn(current, key)) continue;
+    if (!type || (current[key] !== 0 && !maxTiers.has(type))) {
       observation.warnings.push(
         `No catalog equipment tier is available for ${key}; it was ignored.`,
       );
+      continue;
+    }
+    read(key, 0, maxTiers.get(type) ?? 0);
+    if (
+      (observation.values[key] ?? 0) > 0 &&
+      observation.values.level !== undefined &&
+      observation.values.level < getEquipmentSlotUnlockLevel(index)
+    ) {
+      delete observation.values[key];
+      observation.warnings.push(`Observed level leaves ${key} locked; the tier was ignored.`);
+    }
   }
 
-  if (
-    observation.values.ue !== undefined &&
-    observation.values.star !== undefined &&
-    observation.values.star < WEAPON_STAR_THRESHOLD
-  ) {
-    delete observation.values.ue;
-    delete observation.values.star;
-    observation.warnings.push(
-      'Student stars and weapon stars contradict each other; both were ignored.',
-    );
-  }
-
+  let weaponState: 'absent' | 'equipped' | undefined;
   if (row.availability !== undefined && !isRecord(row.availability)) {
     observation.warnings.push('Invalid availability data was ignored.');
   } else if (isRecord(row.availability)) {
@@ -206,21 +210,76 @@ function parseObservation(
       !blocked('availability', 'fourthGear', 'gear4_state', 'availability.fourthGear')
     ) {
       const value = availability.fourthGear;
-      if (value === 'empty' || value === 'available' || value === 'equipped' || value === 'unknown')
+      if (value === 'empty' || value === 'available' || value === 'equipped')
         observation.availability.fourthGear = value;
-      else observation.warnings.push('Invalid fourthGear availability was ignored.');
+      else if (value !== 'unknown')
+        observation.warnings.push('Invalid fourthGear availability was ignored.');
+    }
+    if (
+      Object.hasOwn(availability, 'exclusiveWeapon') &&
+      !blocked('availability', 'exclusiveWeapon', 'availability.exclusiveWeapon')
+    ) {
+      const value = availability.exclusiveWeapon;
+      if (value === 'absent' || value === 'equipped') weaponState = value;
+      else observation.warnings.push('Invalid exclusiveWeapon availability was ignored.');
     }
   }
+  const weaponAbsent =
+    weaponState === 'absent' || observation.values.ue === 0 || observation.values.ue_level === 0;
+  if (weaponAbsent) {
+    if (
+      weaponState === 'equipped' ||
+      (observation.values.ue ?? 0) > 0 ||
+      (observation.values.ue_level ?? 0) > 0 ||
+      Object.hasOwn(conflicts, 'ue') ||
+      Object.hasOwn(conflicts, 'ue_level')
+    ) {
+      observation.warnings.push(
+        'Exclusive Weapon values and availability contradict each other; the weapon was ignored.',
+      );
+    } else {
+      observation.weaponAbsent = true;
+    }
+    delete observation.values.ue;
+    delete observation.values.ue_level;
+  }
   if (
-    observation.values.gear_bond !== undefined &&
-    (observation.availability.fourthGear === 'empty' ||
-      observation.availability.fourthGear === 'available')
+    (weaponState === 'equipped' ||
+      (observation.values.ue ?? 0) > 0 ||
+      (observation.values.ue_level ?? 0) > 0) &&
+    observation.values.star !== undefined &&
+    observation.values.star < WEAPON_STAR_THRESHOLD
+  ) {
+    delete observation.values.ue;
+    delete observation.values.ue_level;
+    delete observation.values.star;
+    observation.warnings.push(
+      'Student stars and weapon stars contradict each other; both were ignored.',
+    );
+  }
+  if (
+    (observation.values.ue_level ?? 0) >
+    20 + 10 * (observation.values.ue ?? MAX_GRADE - WEAPON_STAR_THRESHOLD)
+  ) {
+    delete observation.values.ue_level;
+    observation.warnings.push(
+      'Invalid ue_level was ignored (above the Exclusive Weapon level cap).',
+    );
+  }
+  if (
+    ((observation.values.gear_bond ?? 0) > 0 &&
+      (observation.availability.fourthGear === 'empty' ||
+        observation.availability.fourthGear === 'available')) ||
+    (observation.values.gear_bond === 0 && observation.availability.fourthGear === 'equipped') ||
+    (observation.availability.fourthGear !== undefined && Object.hasOwn(conflicts, 'gear_bond'))
   ) {
     delete observation.values.gear_bond;
     delete observation.availability.fourthGear;
     observation.warnings.push(
       'Fourth gear tier and availability contradict each other; both were ignored.',
     );
+  } else if ((observation.values.gear_bond ?? 0) > 0) {
+    observation.availability.fourthGear = 'equipped';
   }
   return observation;
 }
@@ -294,11 +353,15 @@ function mergeObservation(
     const type = student.Equipment[index] as EquipmentType;
     const levels = next.equipmentLevels ?? {};
     change(key, levels[type]?.current, values[key]);
-    levels[type] = pair(values[key], levels[type]);
+    levels[type] = pair(values[key], existing?.equipmentLevels?.[type]);
     next.equipmentLevels = levels;
   }
   let grade: number | undefined;
-  if (values.ue !== undefined) grade = WEAPON_STAR_THRESHOLD + values.ue;
+  if (observation.weaponAbsent) {
+    grade =
+      values.star ??
+      Math.min(next.gradeLevels?.current ?? student.StarGrade, WEAPON_STAR_THRESHOLD);
+  } else if (values.ue !== undefined) grade = WEAPON_STAR_THRESHOLD + values.ue;
   else if (values.star !== undefined) {
     // No weapon badge is an unread value, not proof that a known weapon was removed.
     grade =
@@ -310,37 +373,50 @@ function mergeObservation(
     change('grade', next.gradeLevels?.current, grade);
     next.gradeLevels = pair(grade, next.gradeLevels);
   }
-  if (values.gear_bond !== undefined) {
-    change('gear_bond', next.exclusiveGearLevel?.current, values.gear_bond);
-    next.exclusiveGearLevel = pair(values.gear_bond, next.exclusiveGearLevel);
-  }
   const previousObservation = next.scanObservation;
   next.scanObservation = { ...previousObservation, observedAt, recruitmentConfirmed: true };
-  if (values.ue_level !== undefined) {
+  if (observation.weaponAbsent) {
+    if (previousObservation?.weaponLevel !== undefined)
+      change('ue_level', previousObservation.weaponLevel, 0);
+    delete next.scanObservation.weaponLevel;
+  } else if (values.ue_level !== undefined) {
     change('ue_level', previousObservation?.weaponLevel, values.ue_level);
     next.scanObservation.weaponLevel = values.ue_level;
   }
-  const previousAvailabilityTime = timestamp(previousObservation?.availability?.observedAt);
-  if (
-    Object.keys(observation.availability).length > 0 &&
-    (previousAvailabilityTime === null ||
-      Date.parse(observedAt) > Date.parse(previousAvailabilityTime))
-  ) {
-    // A snapshot date applies only to indicators actually seen in that snapshot.
-    const availability = { ...observation.availability, observedAt };
-    if (observation.availability.unlockMystic !== undefined)
-      change(
-        'mystic_marker',
-        previousObservation?.availability?.unlockMystic,
-        observation.availability.unlockMystic,
-      );
-    if (observation.availability.fourthGear !== undefined)
-      change(
-        'gear4_state',
-        previousObservation?.availability?.fourthGear,
-        observation.availability.fourthGear,
-      );
+  const previousAvailability = previousObservation?.availability;
+  const previousAvailabilityTime = timestamp(previousAvailability?.observedAt) ?? observedAt;
+  const availability: Availability = {
+    ...previousAvailability,
+    observedAt: previousAvailabilityTime > observedAt ? previousAvailabilityTime : observedAt,
+  };
+  const fieldObservedAt: NonNullable<Availability['fieldObservedAt']> = {};
+  let availabilityUpdated = false;
+  let gearBond = values.gear_bond;
+  for (const [key, field] of AVAILABILITY_FIELDS) {
+    const value = observation.availability[key];
+    const previousTime =
+      previousAvailability?.[key] === undefined
+        ? null
+        : timestamp(previousAvailability.fieldObservedAt?.[key] ?? previousAvailability.observedAt);
+    if (value === undefined || (previousTime !== null && observedAt <= previousTime)) {
+      if (previousTime !== null && previousTime !== availability.observedAt)
+        fieldObservedAt[key] = previousTime;
+      continue;
+    }
+    availabilityUpdated = true;
+    change(field, previousAvailability?.[key], value);
+    Object.assign(availability, { [key]: value });
+    if (observedAt !== availability.observedAt) fieldObservedAt[key] = observedAt;
+    if (key === 'fourthGear' && (value === 'empty' || value === 'available')) gearBond = 0;
+  }
+  if (availabilityUpdated) {
+    if (Object.keys(fieldObservedAt).length > 0) availability.fieldObservedAt = fieldObservedAt;
+    else delete availability.fieldObservedAt;
     next.scanObservation.availability = availability;
+  }
+  if (gearBond !== undefined) {
+    change('gear_bond', next.exclusiveGearLevel?.current, gearBond);
+    next.exclusiveGearLevel = pair(gearBond, next.exclusiveGearLevel);
   }
   if (changes.length === 0) change('observedAt', previousObservation?.observedAt, observedAt);
   return { next, changes };
@@ -371,7 +447,11 @@ function withoutObservationTimes(record: FormRecord): FormRecord {
   } = result.scanObservation;
   const cleanAvailability = availability
     ? (() => {
-        const { observedAt: _availabilityTime, ...value } = availability;
+        const {
+          observedAt: _availabilityTime,
+          fieldObservedAt: _fieldTimes,
+          ...value
+        } = availability;
         return value;
       })()
     : undefined;
@@ -463,7 +543,8 @@ export async function previewStudentScan(text: string): Promise<StudentScanImpor
       const warnings = [...observation.warnings];
       const hasValues =
         Object.keys(observation.values).length > 0 ||
-        Object.keys(observation.availability).length > 0;
+        Object.keys(observation.availability).length > 0 ||
+        observation.weaponAbsent === true;
       const mode = getApplyMode(observation.observedAt, before);
       if (!mode) warnings.push('An equal or newer scan observation is already stored.');
       if (!hasValues) warnings.push('No supported, unambiguous observed fields are available.');

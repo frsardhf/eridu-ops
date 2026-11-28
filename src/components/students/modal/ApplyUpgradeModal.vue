@@ -11,7 +11,7 @@ import {
 } from '@/types/upgrade';
 import type { EquipmentLevels, GradeLevels, ExclusiveGearLevel } from '@/types/gear';
 import { StudentProps } from '@/types/student';
-import { useApplyUpgrade } from '@/composables/useApplyUpgrade';
+import { getUpgradeRequirementMessages, useApplyUpgrade } from '@/composables/useApplyUpgrade';
 import { getItemIconUrl } from '@/lib/utils/iconUtils';
 import { formatLargeNumber, isExpBall } from '@/lib/utils/materialUtils';
 import '@/styles/resourceDisplay.css';
@@ -25,6 +25,8 @@ const props = defineProps<{
   equipmentLevels: EquipmentLevels;
   gradeLevels: GradeLevels;
   exclusiveGearLevel: ExclusiveGearLevel;
+  maxUnlockableGearTier?: number;
+  isExclusiveGearUpcoming?: boolean;
   computePreview: (ids: SectionId[]) => UpgradePreview;
 }>();
 
@@ -86,7 +88,15 @@ const previewItems = computed(() => preview.value.items);
 const insufficientList = computed(() => preview.value.insufficientList);
 const hasSufficientMaterials = computed(() => insufficientList.value.length === 0);
 
-const canApply = computed(() => selectedIds.value.size > 0 && hasSufficientMaterials.value);
+const upgradeRequirements = computed(() =>
+  getUpgradeRequirementMessages(Array.from(selectedIds.value), props),
+);
+const canApply = computed(
+  () =>
+    selectedIds.value.size > 0 &&
+    hasSufficientMaterials.value &&
+    upgradeRequirements.value.length === 0,
+);
 
 function handleApply() {
   if (!canApply.value) return;
@@ -213,12 +223,15 @@ function getIconUrl(item: MaterialPreviewItem): string {
                 @change="toggleSection('exclusive')"
               />
               <label for="pill-exclusive" class="section-pill pill--simple">
-                <span class="pill-name">{{ $t('exclusiveWeapon') }}</span>
-                <span class="pill-value"
-                  >UE {{ exclusiveGearLevel.current ?? 0 }}→{{
-                    exclusiveGearLevel.target ?? 0
-                  }}</span
-                >
+                <span class="pill-name">{{ $t('exclusiveGear') }}</span>
+                <span class="pill-value">
+                  {{
+                    exclusiveGearLevel.current
+                      ? `${$t('tier')}${exclusiveGearLevel.current}`
+                      : $t('empty')
+                  }}
+                  → {{ $t('tier') }}{{ exclusiveGearLevel.target }}
+                </span>
               </label>
             </div>
           </div>
@@ -275,12 +288,22 @@ function getIconUrl(item: MaterialPreviewItem): string {
                 <span class="pill-chips">
                   <span v-for="eq in pendingEquipment" :key="eq.type" class="pill-chip">
                     <span class="chip-name">{{ eq.label }}</span>
-                    <span class="chip-value">{{ eq.current }}→{{ eq.target }}</span>
+                    <span class="chip-value">
+                      {{ eq.current || $t('empty') }}→{{ eq.target }}
+                    </span>
                   </span>
                 </span>
               </label>
             </div>
           </div>
+
+          <p
+            v-for="requirement in upgradeRequirements"
+            :key="requirement"
+            class="insufficient-warning"
+          >
+            {{ requirement }}
+          </p>
 
           <div
             v-if="!hasSufficientMaterials && insufficientList.length > 0"

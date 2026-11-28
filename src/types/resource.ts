@@ -60,12 +60,14 @@ export function isGeneralEquipmentBlueprint(id: number): boolean {
   return GENERAL_EQUIPMENT_BLUEPRINT_IDS.includes(id);
 }
 
-// Equipment inventory = the 'Exp' enhancement balls PLUS craftable gear pieces,
-// the latter selected by their RecipeCost (each value is a gear-tier credit cost).
+// Complete T1 gear has its own item IDs and no recipe cost.
+const BASE_EQUIPMENT_IDS = ['1000', '2000', '3000', '4000', '5000', '6000', '7000', '8000', '9000'];
+
+// Track complete T1 gear, T2+ blueprint pieces, enhancement stones, and general blueprints.
 export const EQUIPMENT = {
   category: ['Exp'],
   recipecost: ['1500', '10000', '25000', '50000', '75000', '100000', '125000', '150000', '175000'],
-  id: GENERAL_EQUIPMENT_BLUEPRINT_IDS.map(String),
+  id: [...BASE_EQUIPMENT_IDS, ...GENERAL_EQUIPMENT_BLUEPRINT_IDS.map(String)],
 };
 
 export const ALL_RARITIES = ['N', 'R', 'SR', 'SSR'] as const;
