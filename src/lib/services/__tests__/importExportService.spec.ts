@@ -31,6 +31,24 @@ afterEach(() => {
 });
 
 describe('native future-plan backups', () => {
+  it('reports a backup that could not be created to the caller', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL(): never {
+          throw new Error('Backup unavailable');
+        }
+      },
+    );
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+
+    await expect(downloadLocalStorageData()).rejects.toThrow(
+      'Could not create an Eridu Ops backup.',
+    );
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it('preserves ownership, planning opt-in, and targets through export and import', async () => {
     storage.forms = {
       1: {

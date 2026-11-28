@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref } from 'vue';
+import { defineAsyncComponent, nextTick, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { useStudentData } from '@/lib/hooks/useStudentData';
 import { useNavbarSettings } from '@/lib/hooks/useNavbarSettings';
@@ -20,6 +20,7 @@ import '@/styles/navbar.css';
 // their own chunks on first open. Feedback/Credits stay eager: they're small
 // and the landing page also imports them statically.
 const ImportModal = defineAsyncComponent(() => import('./modals/ImportModal.vue'));
+const ClearLocalDataModal = defineAsyncComponent(() => import('./modals/ClearLocalDataModal.vue'));
 const InventoryScreenshotModal = defineAsyncComponent(
   () => import('./modals/InventoryScreenshotModal.vue'),
 );
@@ -32,6 +33,7 @@ defineProps<{
 const { currentTheme, setTheme, reinitializeData } = useStudentData();
 const {
   exportData,
+  clearData,
   currentLanguage,
   setLanguage,
   languageOptions,
@@ -64,6 +66,7 @@ type NavGroup = (typeof navGroups)[number]['label'];
 const openNavGroup = ref<{ label: NavGroup; pinned: boolean } | null>(null);
 const desktopNav = ref<HTMLElement | null>(null);
 const showImportModal = ref(false);
+const showClearLocalDataModal = ref(false);
 const showScreenshotModal = ref(false);
 const showWhatsNewModal = ref(false);
 const showFeedbackModal = ref(false);
@@ -146,6 +149,22 @@ function openImportModal() {
   showImportModal.value = true;
   track({ name: 'feature_opened', feature: 'data_transfer', action: 'opened' });
   mobileMenuOpen.value = false;
+}
+
+function openClearLocalDataModal() {
+  mobileMenuOpen.value = false;
+  showClearLocalDataModal.value = true;
+}
+
+async function closeClearLocalDataModal() {
+  showClearLocalDataModal.value = false;
+  await nextTick();
+  menuToggleEl.value?.focus();
+}
+
+function reloadAfterClear() {
+  // Discard form drafts and in-memory caches before they can save cleared data again.
+  window.location.reload();
 }
 
 function openScreenshotModal() {
@@ -380,6 +399,9 @@ useDocumentListener('keydown', handleKeydown);
               </svg>
               {{ $t('scanInventory') }}
             </button>
+            <button class="mobile-menu-option" type="button" @click="openClearLocalDataModal">
+              {{ $t('clearLocalData.menu') }}
+            </button>
           </div>
         </div>
 
@@ -498,6 +520,13 @@ useDocumentListener('keydown', handleKeydown);
     v-if="showImportModal"
     @close="showImportModal = false"
     @import-success="reinitializeData"
+  />
+  <ClearLocalDataModal
+    v-if="showClearLocalDataModal"
+    :export-backup="exportData"
+    :clear-data="clearData"
+    @close="closeClearLocalDataModal"
+    @cleared="reloadAfterClear"
   />
   <!-- No reinit on inventory updates: the modal syncs resourceCacheStore per id. -->
   <InventoryScreenshotModal v-if="showScreenshotModal" @close="showScreenshotModal = false" />

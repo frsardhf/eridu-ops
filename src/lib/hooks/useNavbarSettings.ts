@@ -1,6 +1,7 @@
 import { currentLanguage, setLanguage, LANGUAGE_OPTIONS } from '../stores/localizationStore';
 import { THEME_OPTIONS } from '../utils/themeUtils';
 import { downloadLocalStorageData } from '../services/importExportService';
+import { clearLocalData } from '../services/clearLocalDataService';
 import { computed } from 'vue';
 import { currentGameServer, setGameServer } from '../stores/uiPrefsStore';
 import { $t } from '@/locales';
@@ -27,6 +28,7 @@ export function useNavbarSettings() {
     languageOptions: LANGUAGE_OPTIONS,
     THEME_OPTIONS,
     exportData,
+    clearData: clearLocalData,
     currentGameServer,
     setGameServer,
     serverOptions,

@@ -94,7 +94,7 @@ async function exportLocalStorageData(): Promise<string> {
  */
 export async function downloadLocalStorageData(): Promise<void> {
   const url = await exportLocalStorageData();
-  if (!url) return;
+  if (!url) throw new Error('Could not create an Eridu Ops backup.');
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const filename = `eridu-ops-export-${timestamp}.json`;
