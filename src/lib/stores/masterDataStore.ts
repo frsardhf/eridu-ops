@@ -14,6 +14,7 @@ import {
   sortDirection,
   isPinnedMode,
   activeFilters,
+  currentGameServer,
 } from './uiPrefsStore';
 import { splitAndSortStudents } from '../utils/sortUtils';
 import { filterSecondaryStudents } from '../constants/linkedStudents';
@@ -63,6 +64,7 @@ const splitStudents = computed(() => {
     studentStore: studentDataStore.value,
     resolveLocalized,
     filters: activeFilters.value,
+    server: currentGameServer.value,
   });
 });
 

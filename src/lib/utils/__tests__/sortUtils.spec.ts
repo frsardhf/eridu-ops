@@ -223,6 +223,67 @@ describe('splitAndSortStudents', () => {
     expect(split.unowned).toEqual([]);
   });
 
+  it('matches any selected progress pill and still narrows by school', () => {
+    const observedAt = '2026-11-29T00:00:00.000Z';
+    const mysticScan = { observedAt, availability: { observedAt, unlockMystic: true } };
+    const anotherSchool = makeStudent({ Id: 4, Name: 'Other school', School: 'Gehenna' });
+    const split = splitAndSortStudents({
+      ...baseParams,
+      students: [...students, anotherSchool],
+      studentStore: {
+        1: { studentId: 1, scanObservation: mysticScan },
+        2: { studentId: 2, isOwned: false, planEnabled: true },
+        3: {
+          studentId: 3,
+          exclusiveGearLevel: { current: 0, target: 1 },
+          scanObservation: { observedAt, availability: { observedAt, fourthGear: 'available' } },
+        },
+        4: { studentId: 4, scanObservation: mysticScan },
+      },
+      filters: {
+        ...EMPTY_FILTERS,
+        planning: ['future', 'unlockMystic', 'fourthGear'],
+        school: ['Abydos'],
+      },
+    });
+    expect(split.owned.map((s) => s.Name)).toEqual(['Aru', 'Hina']);
+    expect(split.unowned.map((s) => s.Name)).toEqual(['Eimi']);
+  });
+
+  it('matches only ready badges on recruited students released on the selected server', () => {
+    const observedAt = '2026-11-29T00:00:00.000Z';
+    const readyScan = {
+      observedAt,
+      availability: { observedAt, unlockMystic: true, fourthGear: 'available' as const },
+    };
+    const upcoming = makeStudent({ Id: 4, Name: 'Upcoming', IsReleased: [true, false, false] });
+    const params = {
+      ...baseParams,
+      students: [...students, upcoming],
+      studentStore: {
+        1: {
+          studentId: 1,
+          exclusiveGearLevel: { current: 1, target: 1 },
+          scanObservation: {
+            ...readyScan,
+            availability: { ...readyScan.availability, unlockMystic: false },
+          },
+        },
+        2: { studentId: 2, isOwned: false, scanObservation: readyScan },
+        4: { studentId: 4, scanObservation: readyScan },
+      },
+      filters: { ...EMPTY_FILTERS, planning: ['unlockMystic', 'fourthGear'] },
+    };
+    expect(splitAndSortStudents({ ...params, server: 'global' })).toEqual({
+      owned: [],
+      unowned: [],
+    });
+    expect(splitAndSortStudents({ ...params, server: 'jp' })).toEqual({
+      owned: [upcoming],
+      unowned: [],
+    });
+  });
+
   it('treats Unarmed and SpecialArmor as the same armor filter category', () => {
     const unarmed = makeStudent({ Id: 9, Name: 'Unarmed-kun', ArmorType: 'Unarmed' });
     const special = makeStudent({ Id: 10, Name: 'Special-chan', ArmorType: 'SpecialArmor' });

@@ -1094,8 +1094,10 @@ const en = {
   // Student filter panel
   filter: {
     title: 'Filter',
-    planning: 'Planning',
+    progress: 'Progress',
     futurePlans: 'Future plans',
+    mysticUnlock: 'Mystic unlock',
+    fourthGearReady: '4th gear ready',
     clearAll: 'Clear All',
     type: 'Type',
     rarity: 'Rarity',
@@ -2201,8 +2203,10 @@ const jp: TranslationTree = {
   // Student filter panel
   filter: {
     title: 'フィルター',
-    planning: '育成計画',
+    progress: '育成状況',
     futurePlans: '未加入の育成計画',
+    mysticUnlock: '神秘解放可',
+    fourthGearReady: '第4装備を装着可能',
     clearAll: '全クリア',
     type: 'タイプ',
     rarity: 'レアリティ',
@@ -3306,8 +3310,10 @@ const kr: TranslationTree = {
   // Student filter panel
   filter: {
     title: '필터',
-    planning: '육성 계획',
+    progress: '육성 현황',
     futurePlans: '미영입 학생 계획',
+    mysticUnlock: '신비 해방 가능',
+    fourthGearReady: '4번 장비 장착 가능',
     clearAll: '전체 지우기',
     type: '유형',
     rarity: '희귀도',

@@ -2,7 +2,9 @@ import { SortDirection, SortOption } from '@/types/header';
 import { StudentProps } from '@/types/student';
 import { StudentFilters, isFiltersEmpty } from '@/types/filter';
 import type { FormRecord } from '@/lib/db/database';
+import type { GameServer } from '@/types/server';
 import type { SkillLevels, PotentialLevels } from '@/types/upgrade';
+import { isScanUpgradeReady, isUpcomingOnServer } from './studentAvailabilityUtils';
 import { isFutureStudentPlan } from './studentPlanningUtils';
 
 export interface StudentSplit {
@@ -22,6 +24,7 @@ interface SortStudentsParams {
   studentStore: Record<number, FormRecord>;
   resolveLocalized?: (category: ResolveCategory, key?: string) => string;
   filters?: StudentFilters;
+  server?: GameServer;
 }
 
 function normalizeText(value: string): string {
@@ -190,18 +193,25 @@ export function splitAndSortStudents(params: SortStudentsParams): StudentSplit {
 
   const allOwned: StudentProps[] = [];
   const allUnowned: StudentProps[] = [];
+  const planning = params.filters?.planning;
+  const showFuturePlans = planning?.includes('future');
+  const showMysticUnlock = planning?.includes('unlockMystic');
+  const showFourthGear = planning?.includes('fourthGear');
   for (const s of students) {
-    if (
-      params.filters?.planning?.includes('future') &&
-      !isFutureStudentPlan(params.studentStore[s.Id])
-    ) {
-      continue;
+    const form = params.studentStore[s.Id];
+    const isOwned = form?.isOwned !== false;
+    if (showFuturePlans || showMysticUnlock || showFourthGear) {
+      const availability = form?.scanObservation?.availability;
+      const fourthGearTier = form?.exclusiveGearLevel?.current;
+      const matchesReadyUpgrade =
+        isOwned &&
+        ((showMysticUnlock && isScanUpgradeReady('unlockMystic', availability, fourthGearTier)) ||
+          (showFourthGear && isScanUpgradeReady('fourthGear', availability, fourthGearTier))) &&
+        !isUpcomingOnServer(s, params.server ?? 'global');
+      const matchesFuturePlan = showFuturePlans && isFutureStudentPlan(form);
+      if (!matchesReadyUpgrade && !matchesFuturePlan) continue;
     }
-    if (params.studentStore[s.Id]?.isOwned === false) {
-      allUnowned.push(s);
-    } else {
-      allOwned.push(s);
-    }
+    (isOwned ? allOwned : allUnowned).push(s);
   }
 
   return {

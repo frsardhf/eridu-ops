@@ -2,6 +2,7 @@
 import { StudentFilters, StudentFilterValue } from '@/types/filter';
 import { $t } from '@/locales';
 import { computed } from 'vue';
+import StudentScanAvailabilityIcon from '@/components/students/StudentScanAvailabilityIcon.vue';
 import { getSchoolIconUrl, getEquipmentSlotIconUrl } from '@/lib/utils/iconUtils';
 import {
   useFilterLabels,
@@ -24,6 +25,11 @@ const emit = defineEmits<{
   updateFilter: [key: keyof StudentFilters, value: StudentFilterValue];
   clearAll: [];
 }>();
+
+const progressUpgradeOptions = [
+  { value: 'unlockMystic', label: 'filter.mysticUnlock' },
+  { value: 'fourthGear', label: 'filter.fourthGearReady' },
+] as const;
 
 const {
   getSquadLabel,
@@ -79,16 +85,28 @@ function toggleOtherSchools() {
 
     <div class="filter-panel-body">
       <div class="filter-section">
-        <div class="filter-section-label">{{ $t('filter.planning') }}</div>
+        <div class="filter-section-label">{{ $t('filter.progress') }}</div>
         <div class="filter-chips">
           <button
-            class="filter-chip"
+            class="filter-chip filter-chip--icon filter-chip--progress"
             :class="{ active: isActive('planning', 'future') }"
             :aria-pressed="isActive('planning', 'future')"
             type="button"
             @click="toggle('planning', 'future')"
           >
-            {{ $t('filter.futurePlans') }}
+            <span class="progress-chip-label">{{ $t('filter.futurePlans') }}</span>
+          </button>
+          <button
+            v-for="option in progressUpgradeOptions"
+            :key="option.value"
+            class="filter-chip filter-chip--icon filter-chip--progress"
+            :class="{ active: isActive('planning', option.value) }"
+            :aria-pressed="isActive('planning', option.value)"
+            type="button"
+            @click="toggle('planning', option.value)"
+          >
+            <StudentScanAvailabilityIcon :upgrade="option.value" class="chip-icon" />
+            <span class="progress-chip-label">{{ $t(option.label) }}</span>
           </button>
         </div>
       </div>
@@ -407,6 +425,14 @@ function toggleOtherSchools() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.filter-chip--progress {
+  min-block-size: calc(1.5em + 8px);
+}
+
+.progress-chip-label {
+  text-box: trim-both cap alphabetic;
 }
 
 .chip-icon {

@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { $t } from '@/locales';
-import type { FormRecord } from '@/lib/db/database';
+import {
+  isScanUpgradeReady,
+  type StudentScanAvailabilityData,
+  type StudentScanUpgrade,
+} from '@/lib/utils/studentAvailabilityUtils';
+import StudentScanAvailabilityIcon from './StudentScanAvailabilityIcon.vue';
 
 const props = defineProps<{
-  availability?: NonNullable<FormRecord['scanObservation']>['availability'];
+  availability?: StudentScanAvailabilityData;
   currentFourthGearTier?: number;
   compact?: boolean;
 }>();
 
-function observedDate(field: 'unlockMystic' | 'fourthGear'): string {
+const upgrades = ['unlockMystic', 'fourthGear'] as const;
+
+function observedDate(field: StudentScanUpgrade): string {
   const availability = props.availability;
   const date = new Date(availability?.fieldObservedAt?.[field] ?? availability?.observedAt ?? '');
   return Number.isFinite(date.valueOf())
@@ -22,24 +29,19 @@ function observedDate(field: 'unlockMystic' | 'fourthGear'): string {
     : '';
 }
 
-const updates = computed(() => {
-  const items: Array<{ label: string; icon: 'mystic' | 'fourthGear'; observed: string }> = [];
-  if (props.availability?.unlockMystic) {
-    items.push({
-      label: $t('studentScan.unlockMystic'),
-      icon: 'mystic',
-      observed: observedDate('unlockMystic'),
-    });
-  }
-  if (props.availability?.fourthGear === 'available' && !props.currentFourthGearTier) {
-    items.push({
-      label: $t('studentScan.fourthGearAvailable'),
-      icon: 'fourthGear',
-      observed: observedDate('fourthGear'),
-    });
-  }
-  return items;
-});
+const updates = computed(() =>
+  upgrades
+    .filter((upgrade) =>
+      isScanUpgradeReady(upgrade, props.availability, props.currentFourthGearTier),
+    )
+    .map((upgrade) => ({
+      upgrade,
+      label: $t(
+        upgrade === 'unlockMystic' ? 'studentScan.unlockMystic' : 'studentScan.fourthGearAvailable',
+      ),
+      observed: observedDate(upgrade),
+    })),
+);
 
 const observed = computed(() => {
   const date = updates.value[0]?.observed ?? '';
@@ -58,7 +60,7 @@ const observed = computed(() => {
       <span v-if="observed">{{ observed }}</span>
     </div>
     <ul class="scan-availability-list">
-      <li v-for="update in updates" :key="update.icon">
+      <li v-for="update in updates" :key="update.upgrade">
         <span
           class="scan-availability-icon"
           :role="compact ? 'img' : undefined"
@@ -66,22 +68,7 @@ const observed = computed(() => {
           :aria-hidden="compact ? undefined : true"
           :title="compact ? [update.label, update.observed].filter(Boolean).join('\n') : undefined"
         >
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path
-              v-if="update.icon === 'mystic'"
-              fill="currentColor"
-              d="M8 2c.7 3.6 2.4 5.3 6 6-3.6.7-5.3 2.4-6 6-.7-3.6-2.4-5.3-6-6 3.6-.7 5.3-2.4 6-6Z"
-            />
-            <path
-              v-else
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M10 13V3L4 9.5h8"
-            />
-          </svg>
+          <StudentScanAvailabilityIcon :upgrade="update.upgrade" />
         </span>
         <template v-if="!compact">
           <span>{{ update.label }}</span>
