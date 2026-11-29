@@ -272,3 +272,122 @@ it('previews one mock student with saved, scanned, and target values without wri
   expect(db.forms.bulkPut).not.toHaveBeenCalled();
   expect(recordPlanHistoryEvent).not.toHaveBeenCalled();
 });
+
+it('filters mock students by changes and search without changing the selection', async () => {
+  const students = [
+    { id: 550001, name: 'Alpha Bond', current: { level: 25, bond: 15 } },
+    { id: 550002, name: 'Alpha Skill', current: { ex: 4 }, missing: ['bond'] },
+    { id: 550003, name: 'Beta Gear', current: { gear1: 2 } },
+    { id: 550004, name: 'Alpha Unread', current: {}, missing: ['bond'] },
+  ];
+  const saved: FormRecord[] = students.map(({ id }) => ({
+    studentId: id,
+    characterLevels: { current: 20, target: 20 },
+    bondDetailData: { currentBond: 10, targetBond: 10 },
+    equipmentLevels: { Hat: { current: 1, target: 1 } },
+  }));
+  db.students.toArray.mockResolvedValue(
+    students.map(({ id, name }) => ({ Id: id, Name: name, StarGrade: 3, Equipment: ['Hat'] })),
+  );
+  db.equipment.toArray.mockResolvedValue([{ Category: 'Hat', Tier: 10 }]);
+  db.forms.bulkGet.mockResolvedValue(saved);
+  db.transaction.mockImplementation(async (_mode: string, ...args: unknown[]) =>
+    (args.at(-1) as () => Promise<unknown>)(),
+  );
+  previewScan.mockImplementation(previewStudentScan);
+  await drop([
+    file(
+      'mock-roster.json',
+      'application/json',
+      JSON.stringify({
+        schemaVersion: 1,
+        characters: students.map((student) => ({
+          ...student,
+          observedAt: '2026-11-28T03:00:00.000Z',
+        })),
+      }),
+    ),
+  ]);
+
+  const visibleNames = () =>
+    Array.from(root.querySelectorAll('.scan-student .student-selection strong'), (name) =>
+      name.textContent?.trim(),
+    );
+  const pill = (label: string) => {
+    const button = Array.from(
+      root.querySelectorAll<HTMLButtonElement>('.scan-review-filters button[aria-pressed]'),
+    ).find((candidate) => candidate.textContent?.trim() === label);
+    if (!button) throw new Error(`Missing filter pill ${label}`);
+    return button;
+  };
+  async function search(value: string) {
+    const input = control<HTMLInputElement>('#student-scan-search');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  }
+
+  expect(pill('All').getAttribute('aria-pressed')).toBe('true');
+  expect(visibleNames()).toEqual(['Alpha Bond', 'Alpha Skill', 'Beta Gear', 'Alpha Unread']);
+
+  pill('Bond').click();
+  await settle();
+  expect(visibleNames()).toEqual(['Alpha Bond']);
+  expect(control('.scan-hidden-selection').textContent?.trim()).toBe(
+    '2 selected outside this view',
+  );
+
+  const details = control<HTMLDetailsElement>('details.scan-review');
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  await settle();
+  expect(
+    Array.from(details.querySelectorAll('.scan-field'), (tile) => tile.getAttribute('data-field')),
+  ).toEqual(['bond', 'level']);
+
+  pill('Skills').click();
+  await settle();
+  expect(visibleNames()).toEqual(['Alpha Bond', 'Alpha Skill']);
+  expect(pill('Bond').getAttribute('aria-pressed')).toBe('true');
+  expect(pill('Skills').getAttribute('aria-pressed')).toBe('true');
+  await search(' AlPhA sk ');
+  expect(visibleNames()).toEqual(['Alpha Skill']);
+  expect(control<HTMLInputElement>('.scan-student input[type="checkbox"]').checked).toBe(true);
+  expect(control('.primary-button').textContent?.trim()).toBe('Apply to 3 selected');
+
+  await search('#550003');
+  expect(visibleNames()).toEqual([]);
+  expect(root.textContent).toContain('No students match your search and filters.');
+  pill('All').click();
+  await settle();
+  expect(control<HTMLInputElement>('#student-scan-search').value).toBe('#550003');
+  expect(visibleNames()).toEqual(['Beta Gear']);
+  pill('Gear').click();
+  await settle();
+  expect(visibleNames()).toEqual(['Beta Gear']);
+
+  pill('All').click();
+  await search('Alpha');
+  expect(visibleNames()).toEqual(['Alpha Bond', 'Alpha Skill', 'Alpha Unread']);
+  control<HTMLButtonElement>('.scan-select-visible').click();
+  await settle();
+  expect(control('.primary-button').textContent?.trim()).toBe('Apply to 2 selected');
+  expect(root.querySelector('.scan-hidden-selection')).toBeNull();
+  await search('');
+  const checkboxes = root.querySelectorAll<HTMLInputElement>(
+    '.scan-student input[type="checkbox"]',
+  );
+  expect(Array.from(checkboxes, ({ checked, disabled }) => [checked, disabled])).toEqual([
+    [true, false],
+    [true, false],
+    [false, false],
+    [false, true],
+  ]);
+  pill('Level').click();
+  await settle();
+  expect(visibleNames()).toEqual(['Alpha Bond']);
+  expect(db.transaction.mock.calls.map(([mode]) => mode)).toEqual(['r']);
+  expect(applyScan).not.toHaveBeenCalled();
+  expect(db.forms.bulkPut).not.toHaveBeenCalled();
+  expect(recordPlanHistoryEvent).not.toHaveBeenCalled();
+});
