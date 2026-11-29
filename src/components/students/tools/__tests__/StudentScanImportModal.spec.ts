@@ -1,15 +1,27 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
+import type { FormRecord } from '@/lib/db/database';
 import type { StudentScanImportPreview } from '@/lib/hooks/useStudentScanImport';
+import { previewStudentScan } from '@/lib/services/studentScanImportService';
 import StudentScanImportModal from '../StudentScanImportModal.vue';
 
-const { previewScan, applyScan } = vi.hoisted(() => ({
+const { previewScan, applyScan, db, recordPlanHistoryEvent } = vi.hoisted(() => ({
   previewScan: vi.fn(),
   applyScan: vi.fn(),
+  db: {
+    students: { toArray: vi.fn() },
+    equipment: { toArray: vi.fn() },
+    forms: { bulkGet: vi.fn(), bulkPut: vi.fn() },
+    transaction: vi.fn(),
+  },
+  recordPlanHistoryEvent: vi.fn(),
 }));
 
-vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/lib/db/database', () => ({ db }));
+vi.mock('@/lib/services/planHistoryService', () => ({ recordPlanHistoryEvent }));
+
+vi.mock('@/lib/stores/localizationStore', () => ({ currentLanguage: { value: 'en' } }));
 vi.mock('@/lib/hooks/useStudentScanImport', () => ({
   useStudentScanImport: () => ({ previewScan, applyScan }),
 }));
@@ -109,7 +121,7 @@ describe('student scan file drop', () => {
     apply.click();
     await settle();
     expect(applyScan).toHaveBeenCalledExactlyOnceWith(preview, [10001]);
-    expect(root.textContent).toContain('studentScan.complete');
+    expect(root.textContent).toContain('Student scan imported');
   });
 
   it('accepts a single file identified by JSON MIME type', async () => {
@@ -119,17 +131,29 @@ describe('student scan file drop', () => {
     expect(applyScan).not.toHaveBeenCalled();
   });
 
-  it('uses the same preview pipeline for the browser file picker', async () => {
+  it('uses the same file picker when replacing a file from the compact preview', async () => {
     const input = control<HTMLInputElement>('#student-scan-file');
-    Object.defineProperty(input, 'files', {
-      configurable: true,
-      value: [file('selected.json', 'application/json', '{"source":"picker"}')],
-    });
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    await settle();
+    async function select(source: File) {
+      Object.defineProperty(input, 'files', { configurable: true, value: [source] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await settle();
+    }
+    await select(file('selected.json', 'application/json', '{"source":"picker"}'));
 
     expect(previewScan).toHaveBeenCalledExactlyOnceWith('{"source":"picker"}');
-    expect(root.textContent).toContain('selected.json');
+    expect(control('.scan-dropzone').classList.contains('scan-dropzone--compact')).toBe(true);
+    expect(control('.file-name').textContent?.trim()).toBe('selected.json');
+    expect(input.style.display).toBe('none');
+    const replace = control<HTMLButtonElement>('.scan-replace-file');
+    expect(replace.textContent?.trim()).toBe('Replace');
+    const openPicker = vi.spyOn(input, 'click');
+    replace.click();
+    expect(openPicker).toHaveBeenCalledTimes(1);
+
+    await select(file('replacement.json', 'application/json', '{"source":"replacement"}'));
+
+    expect(previewScan).toHaveBeenLastCalledWith('{"source":"replacement"}');
+    expect(control('.file-name').textContent?.trim()).toBe('replacement.json');
     expect(root.textContent).toContain('Test student');
     expect(control<HTMLButtonElement>('.primary-button').disabled).toBe(false);
     expect(applyScan).not.toHaveBeenCalled();
@@ -144,7 +168,7 @@ describe('student scan file drop', () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(root.querySelector('[role="alert"]')?.textContent).toContain(
-      'studentScan.chooseOneJsonFile',
+      'Choose or drop one student scan JSON file.',
     );
     expect(previewScan).toHaveBeenCalledTimes(1);
     expect(root.textContent).toContain('valid.json');
@@ -152,4 +176,99 @@ describe('student scan file drop', () => {
     expect(control<HTMLButtonElement>('.primary-button').disabled).toBe(false);
     expect(applyScan).not.toHaveBeenCalled();
   });
+});
+
+it('previews one mock student with saved, scanned, and target values without writing', async () => {
+  const student = {
+    Id: 550000,
+    Name: 'Mock Student',
+    StarGrade: 3,
+    Equipment: ['Hat', 'Hairpin', 'Watch'],
+    Skills: { Ex: { Icon: 'mock_ex' } },
+  };
+  const saved: FormRecord = {
+    studentId: student.Id,
+    characterLevels: { current: 18, target: 25 },
+    bondDetailData: { currentBond: 14, targetBond: 14 },
+    equipmentLevels: {
+      Hat: { current: 1, target: 4 },
+      Hairpin: { current: 2, target: 5 },
+      Watch: { current: 0, target: 2 },
+    },
+  };
+  db.students.toArray.mockResolvedValue([student]);
+  db.equipment.toArray.mockResolvedValue(
+    student.Equipment.map((Category) => ({ Category, Tier: 10 })),
+  );
+  db.forms.bulkGet.mockResolvedValue([saved]);
+  db.transaction.mockImplementation(async (_mode: string, ...args: unknown[]) =>
+    (args.at(-1) as () => Promise<unknown>)(),
+  );
+  previewScan.mockImplementation(previewStudentScan);
+  await drop([
+    file(
+      'one-student.json',
+      'application/json',
+      JSON.stringify({
+        format: 'eridu-ops.student-scan',
+        schemaVersion: 1,
+        characters: [
+          {
+            id: student.Id,
+            name: 'Untrusted scan name',
+            observedAt: '2026-11-28T03:00:00.000Z',
+            current: { level: 20, bond: 15, gear1: 0, gear3: 0, ex: 4 },
+            missing: ['gear2'],
+          },
+        ],
+      }),
+    ),
+  ]);
+
+  expect(root.querySelectorAll('.scan-student')).toHaveLength(1);
+  expect(root.textContent).toContain('Mock Student');
+  expect(root.textContent).not.toContain('Untrusted scan name');
+
+  const details = control<HTMLDetailsElement>('details.scan-review');
+  expect(details.querySelector('summary')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+    '5 changes · 1 target increase · 2 to review',
+  );
+  expect(details.querySelector('.scan-field')).toBeNull();
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  await settle();
+
+  const values = (field: string) =>
+    ['saved', 'observed', 'target'].map((column) =>
+      control(`.scan-field[data-field="${field}"] .scan-${column} dd`)
+        .textContent?.replace(/\s+/g, ' ')
+        .trim(),
+    );
+
+  expect(
+    Array.from(control('.scan-field[data-field="level"]').querySelectorAll('dt'), (heading) =>
+      heading.textContent?.trim(),
+    ),
+  ).toEqual(['Saved', 'Scanned', 'Target']);
+  expect(values('level')).toEqual(['Lv. 18', 'Lv. 20', 'Lv. 25']);
+  expect(values('bond')).toEqual(['Lv. 14', 'Lv. 15', 'Lv. 14 → 15']);
+  expect(values('gear1')).toEqual(['T1', '↓ Empty', 'T4']);
+  const lock = control('.scan-field[data-field="gear3"] .scan-saved dd');
+  expect(lock.querySelector('.scan-locked-value')?.textContent?.trim()).toBe('Lv. 20');
+  expect(lock.querySelector('.sr-only')?.textContent?.trim()).toBe('Locked until Lv. 20');
+  expect(values('gear3')[1]).toBe('Empty');
+  expect(values('gear2')).toEqual(['T2', 'Unread', 'T5']);
+  expect(root.querySelectorAll('.scan-retained-hint')).toHaveLength(1);
+  expect(control('.scan-retained-hint').textContent?.trim()).toBe(
+    'Unread and conflicting fields keep their saved values.',
+  );
+  expect(control('.scan-field[data-field="ex"] img').getAttribute('src')).toContain(
+    '/skill/mock_ex.webp',
+  );
+
+  expect(db.forms.bulkGet).toHaveBeenCalledExactlyOnceWith([student.Id]);
+  expect(db.transaction.mock.calls.map(([mode]) => mode)).toEqual(['r']);
+  expect(applyScan).not.toHaveBeenCalled();
+  expect(db.forms.bulkPut).not.toHaveBeenCalled();
+  expect(recordPlanHistoryEvent).not.toHaveBeenCalled();
 });

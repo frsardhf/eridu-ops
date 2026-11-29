@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import StudentScanReview from './StudentScanReview.vue';
 import {
   useStudentScanImport,
   type StudentScanImportPreview,
   type StudentScanImportResult,
 } from '@/lib/hooks/useStudentScanImport';
+import { getStudentIconUrl } from '@/lib/utils/iconUtils';
 import { $t } from '@/locales';
 
 const emit = defineEmits<{ close: [] }>();
@@ -15,6 +17,7 @@ const stepHeadingRef = ref<HTMLElement | null>(null);
 const preview = shallowRef<StudentScanImportPreview | null>(null);
 const result = shallowRef<StudentScanImportResult | null>(null);
 const selectedIds = ref<number[]>([]);
+const expandedStudents = ref(new Set<number>());
 const fileName = ref('');
 const busy = ref(false);
 const isDragging = ref(false);
@@ -29,8 +32,46 @@ const selectedStudents = computed(() => {
   const selected = new Set(selectedIds.value);
   return applicableStudents.value.filter((row) => selected.has(row.studentId));
 });
+const reviewRows = computed(() =>
+  (preview.value?.students ?? []).map((row) => {
+    const fields = row.review?.fields ?? [];
+    const changeCount = fields.filter(({ status }) => !status).length;
+    const targetIncreases = fields.filter(
+      ({ target, targetAfter }) =>
+        typeof target === 'number' && typeof targetAfter === 'number' && targetAfter > target,
+    ).length;
+    const toReview = fields.filter(
+      ({ status, saved, scanned }) =>
+        status || (typeof saved === 'number' && typeof scanned === 'number' && scanned < saved),
+    ).length;
+    const summary: string[] = [];
+    if (changeCount) {
+      summary.push(
+        $t(changeCount === 1 ? 'studentScan.differenceCountOne' : 'studentScan.differenceCount', {
+          count: changeCount,
+        }),
+      );
+    }
+    if (targetIncreases) {
+      summary.push(
+        $t(targetIncreases === 1 ? 'studentScan.targetRaisesOne' : 'studentScan.targetRaises', {
+          count: targetIncreases,
+        }),
+      );
+    }
+    if (toReview) summary.push($t('studentScan.toReview', { count: toReview }));
+
+    return {
+      ...row,
+      changeCount,
+      refreshedAt: row.changes.some(({ field }) => field === 'observedAt'),
+      summary: summary.join(' · '),
+      retainsValues: fields.some(({ status, saved }) => status && saved !== null),
+    };
+  }),
+);
 const changeCount = computed(() =>
-  (preview.value?.students ?? []).reduce((total, row) => total + row.changes.length, 0),
+  reviewRows.value.reduce((total, row) => total + row.changeCount, 0),
 );
 const allSelected = computed(
   () =>
@@ -52,52 +93,9 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-const fieldKeys = new Set([
-  'level',
-  'bond',
-  'ex',
-  'basic',
-  'passive',
-  'sub',
-  'gear1',
-  'gear2',
-  'gear3',
-  'gear_bond',
-  'grade',
-  'ue_level',
-  'talent_atk',
-  'talent_hp',
-  'talent_healing',
-  'mystic_marker',
-  'gear4_state',
-  'observedAt',
-]);
-
-function fieldLabel(field: string): string {
-  if (field === 'isOwned') return $t('planHistory.fields.ownership');
-  return fieldKeys.has(field) ? $t(`studentScan.fields.${field}`) : field;
-}
-
-function formatValue(value: number | boolean | string | null, field: string): string {
-  if (value === null) return $t('studentScan.noValue');
-  if (field === 'isOwned')
-    return $t(value === true ? 'ownership.recruited' : 'ownership.notRecruited');
-  if (typeof value === 'boolean') return $t(value ? 'studentScan.yes' : 'studentScan.no');
-  if (field === 'observedAt') return formatDate(String(value));
-  if (field === 'grade' && typeof value === 'number') {
-    return value <= 5 ? `${value}★` : `5★ / UE${value - 5}`;
-  }
-  if (typeof value === 'number' && ['gear1', 'gear2', 'gear3', 'gear_bond'].includes(field)) {
-    return value === 0 ? $t('studentScan.gearStates.empty') : `T${value}`;
-  }
-  if (field === 'ue_level' && value === 0) return $t('studentScan.gearStates.empty');
-  if (
-    field === 'gear4_state' &&
-    ['empty', 'equipped', 'available', 'unknown'].includes(String(value))
-  ) {
-    return $t(`studentScan.gearStates.${value}`);
-  }
-  return String(value);
+function toggleDetails(studentId: number, event: Event): void {
+  if ((event.currentTarget as HTMLDetailsElement).open) expandedStudents.value.add(studentId);
+  else expandedStudents.value.delete(studentId);
 }
 
 async function readFiles(files: FileList | undefined | null): Promise<void> {
@@ -112,6 +110,7 @@ async function readFiles(files: FileList | undefined | null): Promise<void> {
   try {
     const nextPreview = await previewScan(await file.text());
     preview.value = nextPreview;
+    expandedStudents.value.clear();
     fileName.value = file.name;
     selectedIds.value = nextPreview.students
       .filter((row) => row.canApply)
@@ -222,7 +221,7 @@ onUnmounted(() => previousFocus?.focus());
       role="dialog"
       aria-modal="true"
       aria-labelledby="student-scan-title"
-      aria-describedby="student-scan-description"
+      :aria-describedby="step === 'file' ? 'student-scan-description' : undefined"
       :aria-busy="busy"
       tabindex="-1"
       @keydown="onKeydown"
@@ -241,39 +240,54 @@ onUnmounted(() => previousFocus?.focus());
       </header>
 
       <div class="scan-body">
-        <p id="student-scan-description" class="scan-description">
+        <p v-if="step === 'file'" id="student-scan-description" class="scan-description">
           {{ $t('studentScan.description') }}
         </p>
         <div v-if="error" class="scan-error" role="alert">{{ error }}</div>
 
-        <template v-if="step === 'file' || step === 'review'">
+        <template v-if="step !== 'done'">
           <div
             class="scan-dropzone"
-            :class="{ 'scan-dropzone--active': isDragging }"
+            :class="{
+              'scan-dropzone--active': isDragging,
+              'scan-dropzone--compact': step === 'review',
+            }"
             @dragover.prevent="handleDragOver"
             @dragleave="handleDragLeave"
             @drop.prevent="handleDrop"
           >
-            <p id="student-scan-drop-hint" class="scan-drop-hint">{{ $t('dragDropFile') }}</p>
+            <p v-if="step === 'file'" id="student-scan-drop-hint" class="scan-drop-hint">
+              {{ $t('dragDropFile') }}
+            </p>
+            <template v-else>
+              <span class="file-name">{{ fileName }}</span>
+              <button
+                type="button"
+                class="secondary-button scan-replace-file"
+                :disabled="busy"
+                @click="fileInputRef?.click()"
+              >
+                {{ $t('studentScan.replaceFile') }}
+              </button>
+            </template>
             <input
+              v-show="step === 'file'"
               id="student-scan-file"
               ref="fileInputRef"
               class="scan-file"
               type="file"
               accept=".json,application/json"
               :aria-label="$t('studentScan.chooseFile')"
-              aria-describedby="student-scan-drop-hint"
+              :aria-describedby="step === 'file' ? 'student-scan-drop-hint' : undefined"
               :disabled="busy"
               @change="handleFileSelect"
             />
           </div>
-          <p v-if="busy" role="status">{{ $t('studentScan.reading') }}</p>
+          <p v-if="busy && step === 'file'" role="status">{{ $t('studentScan.reading') }}</p>
         </template>
 
         <template v-if="preview && step === 'review'">
           <h3 ref="stepHeadingRef" tabindex="-1">{{ $t('studentScan.previewTitle') }}</h3>
-          <p class="file-name">{{ fileName }}</p>
-          <p class="scan-description">{{ $t('studentScan.targetNote') }}</p>
           <dl class="scan-counts" aria-live="polite">
             <div>
               <dt>{{ $t('studentScan.students') }}</dt>
@@ -310,10 +324,13 @@ onUnmounted(() => previousFocus?.focus());
           <p v-if="!preview.students.length" class="empty-state">
             {{ $t('studentScan.noStudents') }}
           </p>
+          <p v-if="reviewRows.some((row) => row.retainsValues)" class="scan-retained-hint muted">
+            {{ $t('studentScan.keepsSaved') }}
+          </p>
 
           <div class="scan-students">
             <article
-              v-for="row in preview.students"
+              v-for="row in reviewRows"
               :key="row.studentId"
               class="scan-student"
               :class="{ 'cannot-apply': !row.canApply }"
@@ -326,6 +343,12 @@ onUnmounted(() => previousFocus?.focus());
                     :value="row.studentId"
                     :disabled="!row.canApply || busy"
                   />
+                  <img
+                    :src="getStudentIconUrl(row.studentId)"
+                    alt=""
+                    class="scan-student-icon"
+                    loading="lazy"
+                  />
                   <strong>{{ row.name }}</strong>
                   <span class="student-id">#{{ row.studentId }}</span>
                 </label>
@@ -334,35 +357,21 @@ onUnmounted(() => previousFocus?.focus());
               <p class="observation">
                 {{ $t('studentScan.observedAt', { date: formatDate(row.observedAt) }) }}
               </p>
-              <details v-if="row.changes.length">
-                <summary>
-                  {{ $t('studentScan.differenceCount', { count: row.changes.length }) }}
-                </summary>
-                <div class="difference-scroll">
-                  <table>
-                    <caption class="sr-only">
-                      {{
-                        $t('studentScan.differencesFor', { name: row.name })
-                      }}
-                    </caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">{{ $t('studentScan.field') }}</th>
-                        <th scope="col">{{ $t('studentScan.current') }}</th>
-                        <th scope="col">{{ $t('studentScan.scanned') }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="change in row.changes" :key="change.field">
-                        <th scope="row">{{ fieldLabel(change.field) }}</th>
-                        <td>{{ formatValue(change.before, change.field) }}</td>
-                        <td class="scanned-value">{{ formatValue(change.after, change.field) }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+              <details
+                v-if="row.summary && row.review"
+                class="scan-review"
+                :open="expandedStudents.has(row.studentId)"
+                @toggle="toggleDetails(row.studentId, $event)"
+              >
+                <summary>{{ row.summary }}</summary>
+                <StudentScanReview
+                  v-if="expandedStudents.has(row.studentId)"
+                  :review="row.review"
+                />
               </details>
-              <p v-else class="muted">{{ $t('studentScan.noChanges') }}</p>
+              <p v-else class="muted">
+                {{ $t(row.refreshedAt ? 'studentScan.scanDateOnly' : 'studentScan.noChanges') }}
+              </p>
               <ul v-if="row.warnings.length" class="row-warnings">
                 <li v-for="(warning, index) in row.warnings" :key="index">{{ warning }}</li>
               </ul>
@@ -509,6 +518,19 @@ summary:focus-visible {
   border-radius: 10px;
   background: var(--background-secondary);
 }
+.scan-dropzone--compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-style: solid;
+}
+.scan-replace-file {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
 .scan-dropzone--active {
   border-color: var(--accent-color);
   background: color-mix(in srgb, var(--accent-color) 12%, var(--background-secondary));
@@ -620,6 +642,12 @@ input[type='checkbox'] {
   flex-wrap: wrap;
   min-width: 0;
 }
+.scan-student-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+}
 .student-id {
   color: var(--text-secondary);
   font-size: 0.8rem;
@@ -641,31 +669,8 @@ summary {
   font-size: 0.9rem;
   padding: 4px 0;
 }
-.difference-scroll {
-  overflow-x: auto;
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-top: 8px;
-  font-size: 0.85rem;
-}
-th,
-td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border-color);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-thead th {
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-tbody th {
-  font-weight: 500;
-}
-.scanned-value {
-  font-weight: 600;
+.scan-retained-hint {
+  margin: 0 0 10px;
 }
 .row-warnings {
   color: var(--text-secondary);
@@ -676,17 +681,6 @@ tbody th {
   padding: 24px 0;
   color: var(--text-secondary);
   text-align: center;
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 @media (max-width: 600px) {
   .scan-backdrop {
@@ -704,10 +698,6 @@ tbody th {
   }
   .scan-student {
     padding: 10px;
-  }
-  th,
-  td {
-    padding: 7px 6px;
   }
 }
 </style>

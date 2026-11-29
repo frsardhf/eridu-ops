@@ -29,12 +29,33 @@ export interface StudentScanImportChange {
   after: DisplayValue;
 }
 
+export interface StudentScanReviewField {
+  field: string;
+  saved: DisplayValue | null;
+  scanned: DisplayValue | null;
+  target: DisplayValue | null;
+  targetAfter: DisplayValue | null;
+  status?: 'unread' | 'conflicting';
+}
+
+export interface StudentScanReview {
+  fields: StudentScanReviewField[];
+  equipment: string[];
+  skillIcons: Partial<Record<SkillType, string>>;
+  bulletType: string | null;
+  weaponImage: string | null;
+  exclusiveGearId: number | null;
+  savedLevel: number | null;
+  scannedLevel: number | null;
+}
+
 export interface StudentScanImportPreview {
   students: Array<{
     studentId: number;
     name: string;
     observedAt: string;
     changes: StudentScanImportChange[];
+    review?: StudentScanReview;
     warnings: string[];
     canApply: boolean;
   }>;
@@ -54,6 +75,7 @@ interface Observation {
   values: Record<string, number>;
   availability: Pick<Availability, 'unlockMystic' | 'fourthGear'>;
   weaponAbsent?: true;
+  reviewIssues: Array<[string, NonNullable<StudentScanReviewField['status']>]>;
   warnings: string[];
 }
 
@@ -140,6 +162,10 @@ function parseObservation(
     observedAt,
     values: {},
     availability: {},
+    reviewIssues: [
+      ...Array.from(missing, (key): [string, 'unread'] => [key, 'unread']),
+      ...Object.keys(conflicts).map((key): [string, 'conflicting'] => [key, 'conflicting']),
+    ],
     warnings: [],
   };
   const blocked = (...keys: string[]) =>
@@ -293,7 +319,9 @@ function mergeObservation(
   const next: FormRecord = structuredClone(existing ?? buildDefaultFormData(student));
   next.studentId = student.Id;
   const changes: StudentScanImportChange[] = [];
+  const observedFields = new Map<string, DisplayValue>();
   function change(field: string, before: DisplayValue | undefined | null, after: DisplayValue) {
+    observedFields.set(field, after);
     if (before !== after) changes.push({ field, before: before ?? null, after });
   }
   if (next.isOwned === false) {
@@ -302,7 +330,7 @@ function mergeObservation(
   }
   if (mode === 'recruitment' && next.scanObservation) {
     next.scanObservation.recruitmentConfirmed = true;
-    return { next, changes };
+    return { next, changes, observedFields };
   }
 
   function pair(value: number, previous?: { current?: number; target?: number }) {
@@ -371,11 +399,15 @@ function mergeObservation(
   }
   if (grade !== undefined) {
     change('grade', next.gradeLevels?.current, grade);
+    if (!observation.weaponAbsent && values.ue === undefined && grade > WEAPON_STAR_THRESHOLD) {
+      observedFields.delete('grade');
+    }
     next.gradeLevels = pair(grade, next.gradeLevels);
   }
   const previousObservation = next.scanObservation;
   next.scanObservation = { ...previousObservation, observedAt, recruitmentConfirmed: true };
   if (observation.weaponAbsent) {
+    observedFields.set('ue_level', 0);
     if (previousObservation?.weaponLevel !== undefined)
       change('ue_level', previousObservation.weaponLevel, 0);
     delete next.scanObservation.weaponLevel;
@@ -419,7 +451,119 @@ function mergeObservation(
     next.exclusiveGearLevel = pair(gearBond, next.exclusiveGearLevel);
   }
   if (changes.length === 0) change('observedAt', previousObservation?.observedAt, observedAt);
-  return { next, changes };
+  return { next, changes, observedFields };
+}
+
+const REVIEW_FIELD_ALIASES = new Map([
+  ['star', 'grade'],
+  ['ue', 'grade'],
+  ['exclusiveWeapon', 'ue_level'],
+  ['availability.exclusiveWeapon', 'ue_level'],
+  ['unlockMystic', 'mystic_marker'],
+  ['availability.unlockMystic', 'mystic_marker'],
+  ['fourthGear', 'gear4_state'],
+  ['availability.fourthGear', 'gear4_state'],
+]);
+
+function getReviewValues(student: StudentProps, record?: FormRecord) {
+  const availability = record?.scanObservation?.availability;
+  const grade = record?.gradeLevels?.current;
+  const values: Record<
+    string,
+    { current?: DisplayValue; target?: DisplayValue | null } | undefined
+  > = {
+    isOwned: { current: record?.isOwned },
+    level: record?.characterLevels,
+    grade: record?.gradeLevels,
+    bond: {
+      current: record?.bondDetailData?.currentBond,
+      target: record?.bondDetailData?.targetBond,
+    },
+    gear_bond: record?.exclusiveGearLevel,
+    ue_level: {
+      current:
+        record?.scanObservation?.weaponLevel ??
+        (grade !== undefined && grade <= WEAPON_STAR_THRESHOLD ? 0 : undefined),
+    },
+    gear4_state: { current: availability?.fourthGear },
+    mystic_marker: { current: availability?.unlockMystic },
+    observedAt: { current: record?.scanObservation?.observedAt },
+  };
+  for (const [field, type] of SKILLS) values[field] = record?.skillLevels?.[type];
+  for (const [field, type] of POTENTIALS) values[field] = record?.potentialLevels?.[type];
+  [0, 1, 2].forEach((index) => {
+    const type = student.Equipment?.[index];
+    values['gear' + (index + 1)] = type ? record?.equipmentLevels?.[type] : undefined;
+  });
+  return values;
+}
+
+function buildReview(
+  observation: Observation,
+  before: FormRecord | undefined,
+  merged: ReturnType<typeof mergeObservation> | undefined,
+  mode: ScanApplyMode | null,
+): StudentScanReview {
+  const { student } = observation;
+  const saved = getReviewValues(student, before);
+  const after = getReviewValues(student, merged?.next);
+  const savedLevel = before?.characterLevels?.current ?? null;
+  const scannedLevel = mode === 'full' ? (observation.values.level ?? null) : null;
+  const observed = merged?.observedFields ?? new Map<string, DisplayValue>();
+  const issues = new Map<string, NonNullable<StudentScanReviewField['status']>>();
+  if (mode === 'full') {
+    for (const [key, status] of observation.reviewIssues) {
+      const field = REVIEW_FIELD_ALIASES.get(key) ?? key;
+      if (Object.hasOwn(saved, field) && !observed.has(field)) issues.set(field, status);
+    }
+  }
+
+  const fields: StudentScanReviewField[] = [];
+  for (const [field, scanned] of observed) {
+    if (field === 'observedAt') continue;
+    const current = saved[field]?.current ?? null;
+    const target = saved[field]?.target ?? null;
+    const targetAfter = after[field]?.target ?? null;
+    const gearSlot = ['gear1', 'gear2', 'gear3'].indexOf(field);
+    const unlockLevel = getEquipmentSlotUnlockLevel(gearSlot);
+    const lockChanged =
+      gearSlot >= 0 &&
+      current === 0 &&
+      scanned === 0 &&
+      savedLevel !== null &&
+      scannedLevel !== null &&
+      savedLevel < unlockLevel !== scannedLevel < unlockLevel;
+    if (current !== scanned || target !== targetAfter || lockChanged) {
+      fields.push({ field, saved: current, scanned, target, targetAfter });
+    }
+  }
+  for (const [field, status] of issues) {
+    const target = saved[field]?.target ?? null;
+    fields.push({
+      field,
+      saved: saved[field]?.current ?? null,
+      scanned: null,
+      target,
+      targetAfter: target,
+      status,
+    });
+  }
+
+  const skillIcons: StudentScanReview['skillIcons'] = {};
+  for (const [, type] of SKILLS) {
+    const icon = student.Skills?.[type]?.Icon;
+    if (icon) skillIcons[type] = icon;
+  }
+  return {
+    fields,
+    equipment: student.Equipment ?? [],
+    skillIcons,
+    bulletType: student.BulletType || null,
+    weaponImage: student.WeaponImg || null,
+    exclusiveGearId: student.Gear && Object.keys(student.Gear).length > 0 ? student.Id : null,
+    savedLevel,
+    scannedLevel,
+  };
 }
 
 function getApplyMode(observedAt: string, existing: FormRecord | undefined): ScanApplyMode | null {
@@ -549,13 +693,14 @@ export async function previewStudentScan(text: string): Promise<StudentScanImpor
       if (!mode) warnings.push('An equal or newer scan observation is already stored.');
       if (!hasValues) warnings.push('No supported, unambiguous observed fields are available.');
       const canApply = mode !== null && hasValues;
-      const changes = mode && hasValues ? mergeObservation(observation, before, mode).changes : [];
+      const merged = canApply ? mergeObservation(observation, before, mode) : undefined;
       if (!canApply) preview.skippedRows++;
       preview.students.push({
         studentId: observation.student.Id,
         name: observation.student.Name,
         observedAt: observation.observedAt,
-        changes,
+        changes: merged?.changes ?? [],
+        review: buildReview(observation, before, merged, mode),
         warnings,
         canApply,
       });
