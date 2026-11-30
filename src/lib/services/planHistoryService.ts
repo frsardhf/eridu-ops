@@ -5,6 +5,7 @@ import {
   type PlanHistoryRecord,
   type PlanHistorySource,
 } from '../db/database';
+import { normalizeStudentForm } from '../db/normalizeStudentForm';
 
 const PLAN_HISTORY_LIMIT = 30;
 const PLAN_HISTORY_MERGE_WINDOW_MS = 5_000;
@@ -103,8 +104,8 @@ export async function restorePlanHistoryChange(
   const historicalChange = event?.changes.find((change) => change.studentId === studentId);
   if (!historicalChange) return null;
 
-  const current = (await db.forms.get(studentId)) ?? { studentId };
-  const restored = structuredClone(historicalChange.before);
+  const current = normalizeStudentForm((await db.forms.get(studentId)) ?? { studentId });
+  const restored = normalizeStudentForm(structuredClone(historicalChange.before));
   if (isSameValue(current, restored)) return restored;
 
   await db.forms.put(restored);

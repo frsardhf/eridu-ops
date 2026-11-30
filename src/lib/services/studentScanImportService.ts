@@ -1,6 +1,8 @@
 import { db, type FormRecord, type PlanHistoryChange } from '../db/database';
 import { getPrimaryStudentId } from '../constants/linkedStudents';
+import { getRecordedExclusiveWeaponLevel, normalizeStudentForm } from '../db/normalizeStudentForm';
 import {
+  getExclusiveWeaponMaxLevel,
   MAX_BOND_LEVEL,
   MAX_EXCLUSIVE_GEAR_LEVEL,
   MAX_EX_SKILL_LEVEL,
@@ -283,7 +285,11 @@ function parseObservation(
   }
   if (
     (observation.values.ue_level ?? 0) >
-    20 + 10 * (observation.values.ue ?? MAX_GRADE - WEAPON_STAR_THRESHOLD)
+    getExclusiveWeaponMaxLevel(
+      observation.values.ue === undefined
+        ? MAX_GRADE
+        : WEAPON_STAR_THRESHOLD + observation.values.ue,
+    )
   ) {
     delete observation.values.ue_level;
     observation.warnings.push(
@@ -310,7 +316,7 @@ function parseObservation(
 
 function mergeObservation(observation: Observation, existing: FormRecord | undefined) {
   const { student, values, observedAt } = observation;
-  const next: FormRecord = structuredClone(existing ?? buildDefaultFormData(student));
+  const next = normalizeStudentForm(structuredClone(existing ?? buildDefaultFormData(student)));
   next.studentId = student.Id;
   const changes: StudentScanImportChange[] = [];
   const observedFields = new Map<string, DisplayValue>();
@@ -397,21 +403,18 @@ function mergeObservation(observation: Observation, existing: FormRecord | undef
   const previousObservation = next.scanObservation;
   next.scanObservation = {
     observedAt,
-    ...(previousObservation?.weaponLevel !== undefined
-      ? { weaponLevel: previousObservation.weaponLevel }
-      : {}),
     ...(previousObservation?.availability
       ? { availability: previousObservation.availability }
       : {}),
   };
+  const previousWeaponLevel = next.exclusiveWeaponLevels?.current;
   if (observation.weaponAbsent) {
     observedFields.set('ue_level', 0);
-    if (previousObservation?.weaponLevel !== undefined)
-      change('ue_level', previousObservation.weaponLevel, 0);
-    delete next.scanObservation.weaponLevel;
+    if (previousWeaponLevel !== undefined) change('ue_level', previousWeaponLevel, 0);
+    delete next.exclusiveWeaponLevels;
   } else if (values.ue_level !== undefined) {
-    change('ue_level', previousObservation?.weaponLevel, values.ue_level);
-    next.scanObservation.weaponLevel = values.ue_level;
+    change('ue_level', previousWeaponLevel, values.ue_level);
+    next.exclusiveWeaponLevels = { current: values.ue_level };
   }
   const previousAvailability = previousObservation?.availability;
   const previousAvailabilityTime = timestamp(previousAvailability?.observedAt) ?? observedAt;
@@ -480,7 +483,7 @@ function getReviewValues(student: StudentProps, record?: FormRecord) {
     gear_bond: record?.exclusiveGearLevel,
     ue_level: {
       current:
-        record?.scanObservation?.weaponLevel ??
+        getRecordedExclusiveWeaponLevel(record) ??
         (grade !== undefined && grade <= WEAPON_STAR_THRESHOLD ? 0 : undefined),
     },
     gear4_state: { current: availability?.fourthGear },
@@ -570,9 +573,9 @@ function isNewerObservation(observedAt: string, existing: FormRecord | undefined
 }
 
 function withoutObservationTimes(record: FormRecord): FormRecord {
-  const result = structuredClone(record);
+  const result = normalizeStudentForm(structuredClone(record));
   if (!result.scanObservation) return result;
-  const { weaponLevel, availability } = result.scanObservation;
+  const { availability } = result.scanObservation;
   const cleanAvailability = availability
     ? (() => {
         const {
@@ -584,7 +587,6 @@ function withoutObservationTimes(record: FormRecord): FormRecord {
       })()
     : undefined;
   const comparable = {
-    ...(weaponLevel !== undefined ? { weaponLevel } : {}),
     ...(cleanAvailability && Object.keys(cleanAvailability).length > 0
       ? { availability: cleanAvailability }
       : {}),

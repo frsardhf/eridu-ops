@@ -247,7 +247,8 @@ describe('student scanner apply', () => {
     const saved = state.forms.get(10000);
     expect(saved?.gradeLevels).toEqual({ current: 5, target: 9 });
     expect(saved?.exclusiveGearLevel).toEqual({ current: 0, target: 2 });
-    expect(saved?.scanObservation?.weaponLevel).toBeUndefined();
+    expect(saved?.exclusiveWeaponLevels).toBeUndefined();
+    expect(saved?.scanObservation).not.toHaveProperty('weaponLevel');
     expect(saved?.scanObservation?.availability?.fourthGear).toBe('available');
   });
 
@@ -278,8 +279,8 @@ describe('student scanner apply', () => {
     await applyStudentScan(preview, [10000]);
     expect(state.forms.get(10000)).toMatchObject({
       gradeLevels: { current: 8, target: 9 },
+      exclusiveWeaponLevels: { current: 50 },
       scanObservation: {
-        weaponLevel: 50,
         availability: { observedAt: EARLY, fourthGear: 'available' },
       },
     });
@@ -362,9 +363,9 @@ describe('student scanner apply', () => {
     expect(saved.equipmentLevels?.Watch).toEqual({ current: 7, target: 10 });
     expect(saved.gradeLevels).toEqual({ current: 8, target: 9 });
     expect(saved.exclusiveGearLevel).toEqual({ current: 2, target: 2 });
+    expect(saved.exclusiveWeaponLevels).toEqual({ current: 50 });
     expect(saved.scanObservation).toEqual({
       observedAt: new Date(LATE).toISOString(),
-      weaponLevel: 50,
       availability: {
         observedAt: new Date(LATE).toISOString(),
         unlockMystic: true,
@@ -400,20 +401,52 @@ describe('student scanner apply', () => {
     expect(state.forms.get(10000)).toMatchObject({
       gradeLevels: initial.gradeLevels,
       exclusiveGearLevel: initial.exclusiveGearLevel,
-      scanObservation: { weaponLevel: 50 },
+      exclusiveWeaponLevels: { current: 50 },
     });
     expect(state.forms.get(10000)?.scanObservation).not.toHaveProperty('recruitmentConfirmed');
   });
 
+  it('saves five student stars and leaves weapon level unset for a ready but unequipped weapon', async () => {
+    const preview = await previewStudentScan(
+      scan([
+        row(
+          10000,
+          { star: 5 },
+          {
+            availability: { exclusiveWeapon: 'absent' },
+            missing: ['ue', 'ue_level'],
+          },
+        ),
+      ]),
+    );
+    const result = await applyStudentScan(preview, [10000]);
+    expect(result.updatedRecords[10000]?.gradeLevels?.current).toBe(5);
+    expect(result.updatedRecords[10000]?.exclusiveWeaponLevels).toBeUndefined();
+  });
+
   it('can resolve a weapon grade from its observed blue-star count, but ignores contradictory rarity', async () => {
-    await applyStudentScan(await previewStudentScan(scan([row(10000, { ue: 4 })])), [10000]);
+    await applyStudentScan(
+      await previewStudentScan(scan([row(10000, { ue: 4, ue_level: 1 })])),
+      [10000],
+    );
     expect(state.forms.get(10000)?.gradeLevels?.current).toBe(9);
+    expect(state.forms.get(10000)?.exclusiveWeaponLevels?.current).toBe(1);
     const preview = await previewStudentScan(scan([row(10001, { star: 2, ue: 2, level: 80 })]));
     expect(preview.students[0].warnings).toContain(
       'Student stars and weapon stars contradict each other; both were ignored.',
     );
     await applyStudentScan(preview, [10001]);
     expect(state.forms.get(10001)?.gradeLevels?.current).toBe(2);
+  });
+
+  it('ignores a level above the read weapon grade cap', async () => {
+    const preview = await previewStudentScan(scan([row(10000, { ue: 1, ue_level: 31 })]));
+    expect(preview.students[0].warnings).toContain(
+      'Invalid ue_level was ignored (above the Exclusive Weapon level cap).',
+    );
+    await applyStudentScan(preview, [10000]);
+    expect(state.forms.get(10000)?.gradeLevels?.current).toBe(6);
+    expect(state.forms.get(10000)?.exclusiveWeaponLevels).toBeUndefined();
   });
 
   it('protects equal and older observations, including retrying a preview', async () => {

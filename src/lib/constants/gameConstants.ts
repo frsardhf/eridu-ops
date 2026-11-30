@@ -19,6 +19,11 @@ export const MAX_GRADE = 9;
 /** Grades 1–5 are gold stars; grades 6–9 are blue stars. Also the threshold below which the weapon is locked. */
 export const WEAPON_STAR_THRESHOLD = 5;
 
+export function getExclusiveWeaponMaxLevel(grade: number): number {
+  if (!Number.isInteger(grade) || grade <= WEAPON_STAR_THRESHOLD) return 0;
+  return 20 + 10 * (Math.min(grade, MAX_GRADE) - WEAPON_STAR_THRESHOLD);
+}
+
 // Exclusive gear level (0–2)
 export const MAX_EXCLUSIVE_GEAR_LEVEL = 2;
 export const UNIQUE_ITEM_EQUIP_BOND_RANK = 15;

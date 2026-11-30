@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import type { PlanHistoryChange, PlanHistoryRecord } from '../db/database';
+import { getRecordedExclusiveWeaponLevel } from '../db/normalizeStudentForm';
 import {
   clearPlanHistory as clearPlanHistoryRecords,
   getPlanHistory,
@@ -413,6 +414,17 @@ export function getPlanHistoryChangeDetails(
         gradeChanges.push(formatTransition(before[key] ?? 0, after[key] ?? 0, label));
       }
     });
+  }
+  const beforeWeaponLevel = getRecordedExclusiveWeaponLevel(change.before);
+  const afterWeaponLevel = getRecordedExclusiveWeaponLevel(change.after);
+  if (beforeWeaponLevel !== afterWeaponLevel) {
+    gradeChanges.push(
+      formatTransition(
+        beforeWeaponLevel ?? $t('unknown'),
+        afterWeaponLevel ?? $t('unknown'),
+        $t('exclusiveWeaponLevel'),
+      ),
+    );
   }
   if (gradeChanges.length > 0) groups.push({ field: 'grade', changes: gradeChanges });
 

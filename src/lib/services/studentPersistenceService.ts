@@ -14,6 +14,7 @@ import {
 } from './dbService';
 import type { ItemsInventoryRecord, EquipmentInventoryRecord, FormRecord } from '../db/database';
 import type { PlanHistorySource } from '../db/database';
+import { normalizeStudentForm } from '../db/normalizeStudentForm';
 import type { CachedResource } from '../../types/resource';
 import { toNumericId } from '../utils/idCoercion';
 import { SYNTHETIC_ENTITIES } from '../constants/syntheticEntities';
@@ -29,7 +30,9 @@ export async function saveFormData(
 
   try {
     const numericId = toNumericId(studentId);
-    const before = (await dbGetFormData(numericId)) ?? { studentId: numericId };
+    const before = normalizeStudentForm(
+      (await dbGetFormData(numericId)) ?? { studentId: numericId },
+    );
     const saved = await dbSaveFormData(numericId, data);
     if (saved) {
       await recordPlanHistoryEvent(historySource, [{ studentId: numericId, before, after: saved }]);
@@ -131,7 +134,7 @@ export async function loadFormDataToRefs(
     const formRecord = await getFormData(studentId);
     if (!formRecord) return false;
     // Read dynamically by storage key; FormRecord has no string index signature.
-    const studentData = formRecord as unknown as Record<string, unknown>;
+    const studentData = normalizeStudentForm(formRecord) as unknown as Record<string, unknown>;
 
     for (const key of Object.keys(refs)) {
       let mergedValue: unknown;

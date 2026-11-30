@@ -58,6 +58,11 @@ describe('native future-plan backups', () => {
         characterLevels: { current: 1, target: 90 },
       },
       2: { studentId: 2, isOwned: false, planEnabled: false },
+      3: {
+        studentId: 3,
+        gradeLevels: { current: 9, target: 9 },
+        exclusiveWeaponLevels: { current: 1 },
+      },
     };
     let exportedBlob!: Blob;
     vi.stubGlobal(
@@ -85,5 +90,22 @@ describe('native future-plan backups', () => {
       await importLocalStorageData(new File([text], 'backup.json', { type: 'application/json' })),
     ).toBe(true);
     expect(storage.put).toHaveBeenCalledWith(Object.values(storage.forms));
+  });
+
+  it('promotes a legacy weapon level while restoring a native backup', async () => {
+    const legacy = {
+      studentId: 1,
+      gradeLevels: { current: 9, target: 9 },
+      scanObservation: { observedAt: '2026-11-29T00:00:00Z', weaponLevel: 60 },
+    };
+    const text = JSON.stringify({ version: '3.0', userData: { forms: { 1: legacy } } });
+    expect(await importLocalStorageData(new File([text], 'legacy.json'))).toBe(true);
+    expect(storage.put).toHaveBeenCalledWith([
+      {
+        ...legacy,
+        exclusiveWeaponLevels: { current: 60 },
+        scanObservation: { observedAt: legacy.scanObservation.observedAt },
+      },
+    ]);
   });
 });

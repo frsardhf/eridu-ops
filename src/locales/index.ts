@@ -574,6 +574,7 @@ const en = {
 
   // Weapon Grade component
   exclusiveWeapon: 'Ex Weapon',
+  exclusiveWeaponLevel: 'Exclusive weapon level',
   currentGrade: 'Current',
   targetGrade: 'Target',
   maxGrade: 'MAX',
@@ -1700,6 +1701,7 @@ const jp: TranslationTree = {
 
   // Weapon Grade component
   exclusiveWeapon: '固有武器',
+  exclusiveWeaponLevel: '固有武器レベル',
   currentGrade: '現在',
   targetGrade: '目標',
   maxGrade: '最大',
@@ -2817,6 +2819,7 @@ const kr: TranslationTree = {
 
   // Weapon Grade component
   exclusiveWeapon: '고유 무기',
+  exclusiveWeaponLevel: '고유 무기 레벨',
   currentGrade: '현재',
   targetGrade: '목표',
   maxGrade: '최대',

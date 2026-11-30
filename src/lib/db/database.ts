@@ -1,6 +1,7 @@
 // database.ts - Dexie IndexedDB schema definition
 
 import Dexie, { Table } from 'dexie';
+import { normalizeStudentForm } from './normalizeStudentForm';
 import type { StudentProps } from '../../types/student';
 import type { ResourceProps } from '../../types/resource';
 import type {
@@ -8,6 +9,7 @@ import type {
   GradeLevels,
   GradeInfos,
   ExclusiveGearLevel,
+  ExclusiveWeaponLevels,
 } from '../../types/gear';
 import type { CharacterLevels, SkillLevels, PotentialLevels } from '../../types/upgrade';
 
@@ -42,6 +44,7 @@ export interface FormRecord {
   potentialLevels?: PotentialLevels;
   equipmentLevels?: EquipmentLevels;
   gradeLevels?: GradeLevels;
+  exclusiveWeaponLevels?: ExclusiveWeaponLevels;
   gradeInfos?: GradeInfos;
   giftFormData?: Record<string, number>;
   boxFormData?: Record<string, number>;
@@ -60,6 +63,7 @@ export interface FormRecord {
   /** Latest accepted local screenshot observation; upgrade targets remain separate. */
   scanObservation?: {
     observedAt: string;
+    /** Legacy backup field, promoted to exclusiveWeaponLevels when loaded. */
     weaponLevel?: number;
     availability?: {
       observedAt: string;
@@ -185,6 +189,18 @@ class EriduOpsDatabase extends Dexie {
     this.version(4).stores({
       plan_history: '++id, createdAt',
     });
+
+    // Version 5: Promote the scan-only weapon level into the student form.
+    this.version(5)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx
+          .table<FormRecord>('forms')
+          .toCollection()
+          .modify((record, context) => {
+            context.value = normalizeStudentForm(record);
+          });
+      });
   }
 }
 

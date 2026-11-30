@@ -1,6 +1,7 @@
 // dbService.ts - Database operations and cache management
 
 import { db, arrayToRecord } from '../db/database';
+import { normalizeStudentForm } from '../db/normalizeStudentForm';
 import { isQuotaExceededError, clearImageCacheStorage } from '../utils/storageQuota';
 import { isSecondaryStudent } from '../constants/linkedStudents';
 import type {
@@ -319,11 +320,11 @@ export async function saveFormData(
     () =>
       db.transaction('rw', db.forms, async () => {
         const existing = await db.forms.get(studentId);
-        const merged: FormRecord = {
+        const merged = normalizeStudentForm({
           studentId,
           ...(existing ?? {}),
           ...sanitizedFormData,
-        };
+        });
         await db.forms.put(merged);
         return merged;
       }),

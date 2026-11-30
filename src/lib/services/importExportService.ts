@@ -12,6 +12,7 @@ import {
 import type { ItemsInventoryRecord, FormRecord } from '../db/database';
 import { getSettings, saveSettings, type AppSettings } from '../utils/settingsStorage';
 import { db } from '../db/database';
+import { normalizeStudentForm } from '../db/normalizeStudentForm';
 import { clearPlanHistory } from './planHistoryService';
 
 /**
@@ -149,7 +150,9 @@ async function importV3Format(importData: ImportV3Blob): Promise<void> {
     ]);
 
     await Promise.all([
-      formsArray.length > 0 ? db.forms.bulkPut(formsArray) : Promise.resolve(),
+      formsArray.length > 0
+        ? db.forms.bulkPut(formsArray.map(normalizeStudentForm))
+        : Promise.resolve(),
       itemsSource
         ? db.items_inventory.bulkPut(
             Object.entries(itemsSource).map(([id, quantity]) => ({

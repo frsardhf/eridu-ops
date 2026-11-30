@@ -22,6 +22,10 @@ export type EquipmentLevels = {
   [key in EquipmentType]?: EquipmentLevel;
 };
 
+export interface ExclusiveWeaponLevels {
+  current?: number; // Undefined when the current level is unknown.
+}
+
 export interface GradeInfos {
   owned?: number;
   price?: number;
