@@ -1,4 +1,18 @@
 // upgradeUtils.ts - Pure helpers for upgrade-editor inputs and value display.
+import { MAX_EX_SKILL_LEVEL, MAX_SKILL_LEVEL } from '@/lib/constants/gameConstants';
+import type { StudentProps } from '@/types/student';
+import type { SkillType } from '@/types/upgrade';
+
+export function getSkillMaxLevel(student: StudentProps | undefined, type: SkillType): number {
+  if (type === 'Ex') {
+    return (
+      student?.Skills?.Ex?.Parameters?.[0]?.length ||
+      student?.Skills?.Ex?.ExtraSkills?.[0]?.Parameters?.[0]?.length ||
+      MAX_EX_SKILL_LEVEL
+    );
+  }
+  return student?.Skills?.[type]?.Parameters?.[0]?.length || MAX_SKILL_LEVEL;
+}
 export { MAX_POTENTIAL_LEVEL } from '@/lib/constants/gameConstants';
 
 /**

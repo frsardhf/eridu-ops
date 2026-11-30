@@ -139,7 +139,6 @@ export function useChibi3dInteractionScene(
   const error = ref(false);
   const sceneOptions = ref<SceneOption[]>([]); // furniture + victory scenes with matching characters
   const clipOptions = ref<Option[]>([]); // interaction-clip variants for the current scene
-  const currentClip = ref(''); // the playing variant (mirrors the clip picker's value)
   const playback = reactive<ChibiPlayback>({ clip: '', time: 0, duration: 0, paused: false });
   let resumeAfterSeek = false;
   let seekDirty = false;
@@ -476,7 +475,6 @@ export function useChibi3dInteractionScene(
     // Clear the variant picker up front so the previous scene's variants don't linger on the
     // dropdown during the async load (e.g. furniture variants flashing after switching to victory).
     clipOptions.value = [];
-    currentClip.value = '';
     clearScene();
     if (def.type === 'furniture') await loadFurnitureScene(def, token);
     else await loadVictoryScene(def, token);
@@ -621,7 +619,6 @@ export function useChibi3dInteractionScene(
   }
 
   function playScene(sel: string): void {
-    currentClip.value = sel;
     if (sceneType === 'victory') playVictory(sel);
     else playFurniture(sel);
     playback.clip = sel;
@@ -915,7 +912,6 @@ export function useChibi3dInteractionScene(
     error,
     sceneOptions,
     clipOptions,
-    currentClip,
     playback,
     setPaused,
     beginSeek,

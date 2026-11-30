@@ -26,7 +26,6 @@ const {
   error,
   sceneOptions,
   clipOptions,
-  currentClip,
   loadScene,
   playScene,
   setOrbitEnabled,
@@ -92,7 +91,7 @@ onMounted(() => {
              (furniture: clip variants; duo: the shared Start / End interaction). -->
         <SelectMenu
           v-if="clipOptions.length"
-          :model-value="currentClip"
+          :model-value="playback.clip"
           :options="clipOptions"
           placeholder="Variant"
           aria-label="Interaction variant"
@@ -115,7 +114,7 @@ onMounted(() => {
     </div>
 
     <Chibi3dPlayer
-      :key="`${sceneId}:${currentClip}`"
+      :key="`${sceneId}:${playback.clip}`"
       :playback="playback"
       @pause="setPaused"
       @seek-start="beginSeek"

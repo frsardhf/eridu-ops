@@ -1,15 +1,10 @@
 import { MaybeRefOrGetter, computed, ref, toValue, watch } from 'vue';
 import { formatSkillDescription } from '@/lib/utils/localizationUtils';
-import { formatSkillCost } from '@/lib/utils/upgradeUtils';
+import { formatSkillCost, getSkillMaxLevel } from '@/lib/utils/upgradeUtils';
 import { getSkillIconUrl } from '@/lib/utils/iconUtils';
 import { getStudentData } from '@/lib/stores/studentStore';
 import { getPrimaryStudentId } from '@/lib/constants/linkedStudents';
-import {
-  GEAR_UNLOCK_PASSIVE_SKILL,
-  GEAR_UNLOCK_PUBLIC_SKILL,
-  MAX_EX_SKILL_LEVEL,
-  MAX_SKILL_LEVEL,
-} from '@/lib/constants/gameConstants';
+import { GEAR_UNLOCK_PASSIVE_SKILL, GEAR_UNLOCK_PUBLIC_SKILL } from '@/lib/constants/gameConstants';
 import { StudentProps } from '@/types/student';
 import { SkillType, SkillLevels } from '@/types/upgrade';
 
@@ -67,17 +62,7 @@ export function useStudentSkillDisplay(
     return s?.Skills?.[skillType]?.Name || skillLabels[skillType];
   }
 
-  function getMaxLevel(skillType: SkillType): number {
-    const s = toValue(student);
-    if (skillType === 'Ex') {
-      return (
-        s?.Skills?.Ex?.Parameters?.[0]?.length ||
-        s?.Skills?.Ex?.ExtraSkills?.[0]?.Parameters?.[0]?.length ||
-        MAX_EX_SKILL_LEVEL
-      );
-    }
-    return s?.Skills?.[skillType]?.Parameters?.[0]?.length || MAX_SKILL_LEVEL;
-  }
+  const getMaxLevel = (skillType: SkillType) => getSkillMaxLevel(toValue(student), skillType);
 
   function getLevelDisplay(skillType: SkillType): {
     current: number;

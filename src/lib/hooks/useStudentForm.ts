@@ -33,7 +33,7 @@ import { updateMaterialsData } from '../stores/materialsStore';
 import { updateGearsData } from '../stores/gearsStore';
 import { calculateAllMaterials } from '../utils/upgradeMaterialUtils';
 import { calculateAllGears, getMaxTierForTypeSync } from '../utils/gearMaterialUtils';
-import { MAX_POTENTIAL_LEVEL } from '../utils/upgradeUtils';
+import { getSkillMaxLevel, MAX_POTENTIAL_LEVEL } from '../utils/upgradeUtils';
 import {
   BOND_MILESTONE_LEVEL,
   MAX_BOND_LEVEL,
@@ -155,13 +155,6 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   const otherExpData = ref<OtherExpDataProps>({ ...DEFAULT_OTHER_EXP });
 
   // --- Transient (non-persisted) state ---
-  const allSkillsMaxed = ref(false);
-  const targetSkillsMaxed = ref(false);
-  const allPotentialsMaxed = ref(false);
-  const targetPotentialsMaxed = ref(false);
-  const allGearsMaxed = ref(false);
-  const targetGearsMaxed = ref(false);
-
   const showConvertModal = ref(false);
   const showSyncGiftsModal = ref(false);
   const undoStack = ref<GiftSnapshot[]>([]);
@@ -238,64 +231,40 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     ],
   });
 
-  // --- Maxed-state watchers ---
-  const checkAllSkillsMaxed = () =>
+  const skillMax = (type: SkillType) => getSkillMaxLevel(student(), type);
+  const allSkillsMaxed = computed(() =>
     Object.entries(skillLevels.value).every(([type, levels]) => {
-      const max = student()?.Skills?.[type]?.Parameters?.[0]?.length;
+      const max = skillMax(type as SkillType);
       return levels.current === max && levels.target === max;
-    });
-  const checkTargetSkillsMaxed = () =>
-    Object.entries(skillLevels.value).every(([type, levels]) => {
-      const max = student()?.Skills?.[type]?.Parameters?.[0]?.length;
-      return levels.target === max;
-    });
-  const checkAllPotentialsMaxed = () =>
+    }),
+  );
+  const targetSkillsMaxed = computed(() =>
+    Object.entries(skillLevels.value).every(
+      ([type, levels]) => levels.target === skillMax(type as SkillType),
+    ),
+  );
+  const allPotentialsMaxed = computed(() =>
     Object.values(potentialLevels.value).every(
-      (l) => l.current === MAX_POTENTIAL_LEVEL && l.target === MAX_POTENTIAL_LEVEL,
-    );
-  const checkTargetPotentialsMaxed = () =>
-    Object.values(potentialLevels.value).every((l) => l.target === MAX_POTENTIAL_LEVEL);
-
-  watch(
-    skillLevels,
-    () => {
-      allSkillsMaxed.value = checkAllSkillsMaxed();
-      targetSkillsMaxed.value = checkTargetSkillsMaxed();
-    },
-    { deep: true },
+      (levels) => levels.current === MAX_POTENTIAL_LEVEL && levels.target === MAX_POTENTIAL_LEVEL,
+    ),
   );
-
-  watch(
-    potentialLevels,
-    () => {
-      allPotentialsMaxed.value = checkAllPotentialsMaxed();
-      targetPotentialsMaxed.value = checkTargetPotentialsMaxed();
-    },
-    { deep: true },
+  const targetPotentialsMaxed = computed(() =>
+    Object.values(potentialLevels.value).every((levels) => levels.target === MAX_POTENTIAL_LEVEL),
   );
-
-  const checkAllGearsMaxed = () => {
-    return (student()?.Equipment ?? []).every((type) => {
-      const max = getMaxTierForTypeSync(type);
-      const levels = equipmentLevels.value[type as EquipmentType];
-      return levels?.current === max && levels?.target === max;
-    });
-  };
-  const checkTargetGearsMaxed = () => {
-    return (student()?.Equipment ?? []).every((type) => {
-      const max = getMaxTierForTypeSync(type);
-      const levels = equipmentLevels.value[type as EquipmentType];
-      return levels?.target === max;
-    });
-  };
-
-  watch(
-    equipmentLevels,
-    () => {
-      allGearsMaxed.value = checkAllGearsMaxed();
-      targetGearsMaxed.value = checkTargetGearsMaxed();
-    },
-    { deep: true },
+  const gearTiers = computed(() =>
+    (student()?.Equipment ?? []).map((type) => ({
+      max: getMaxTierForTypeSync(type),
+      levels: equipmentLevels.value[type],
+    })),
+  );
+  const targetGearsMaxed = computed(
+    () =>
+      gearTiers.value.length > 0 &&
+      gearTiers.value.every(({ max, levels }) => max > 0 && levels?.target === max),
+  );
+  const allGearsMaxed = computed(
+    () =>
+      targetGearsMaxed.value && gearTiers.value.every(({ max, levels }) => levels?.current === max),
   );
 
   // --- Material aggregates ---
@@ -482,7 +451,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
 
   function toggleMaxAllSkills(checked: boolean) {
     Object.keys(skillLevels.value).forEach((type) => {
-      const max = student()?.Skills?.[type as SkillType]?.Parameters?.[0]?.length;
+      const max = skillMax(type as SkillType);
       const sl = skillLevels.value[type as SkillType];
       if (!sl) return;
       if (checked) {
@@ -493,14 +462,12 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
         sl.target = 1;
       }
     });
-    allSkillsMaxed.value = checked;
-    targetSkillsMaxed.value = checked;
     saveToIndexedDB();
   }
 
   function toggleMaxTargetSkills(checked: boolean) {
     Object.keys(skillLevels.value).forEach((type) => {
-      const max = student()?.Skills?.[type as SkillType]?.Parameters?.[0]?.length;
+      const max = skillMax(type as SkillType);
       const sl = skillLevels.value[type as SkillType];
       if (!sl) return;
       if (checked) {
@@ -510,8 +477,6 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
         sl.target = sl.current;
       }
     });
-    targetSkillsMaxed.value = checked;
-    allSkillsMaxed.value = checkAllSkillsMaxed();
     saveToIndexedDB();
   }
 
@@ -527,8 +492,6 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
         pl.target = 0;
       }
     });
-    allPotentialsMaxed.value = checked;
-    targetPotentialsMaxed.value = checked;
     saveToIndexedDB();
   }
 
@@ -539,8 +502,6 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
       if (checked) pl.target = MAX_POTENTIAL_LEVEL;
       else pl.target = pl.current;
     });
-    targetPotentialsMaxed.value = checked;
-    allPotentialsMaxed.value = checkAllPotentialsMaxed();
     saveToIndexedDB();
   }
 
@@ -597,26 +558,24 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   function toggleMaxAllGears(checked: boolean) {
     (student()?.Equipment ?? []).forEach((type, index) => {
       const max = getMaxTierForTypeSync(type);
+      if (max < 1) return;
       const unlocked = characterLevels.value.current >= getEquipmentSlotUnlockLevel(index);
       const previous = equipmentLevels.value[type]?.current ?? 1;
       const current = unlocked ? (checked ? max : Math.min(previous, 1)) : previous;
       equipmentLevels.value[type] = { current, target: checked ? Math.max(current, max) : current };
     });
-    allGearsMaxed.value = checkAllGearsMaxed();
-    targetGearsMaxed.value = checked;
     saveToIndexedDB();
   }
 
   function toggleMaxTargetGears(checked: boolean) {
     (student()?.Equipment ?? []).forEach((type) => {
       const max = getMaxTierForTypeSync(type);
+      if (max < 1) return;
       const current = equipmentLevels.value[type as EquipmentType]?.current ?? 1;
       equipmentLevels.value[type as EquipmentType] = checked
-        ? { current, target: max }
+        ? { current, target: Math.max(current, max) }
         : { current, target: current };
     });
-    targetGearsMaxed.value = checked;
-    allGearsMaxed.value = checkAllGearsMaxed();
     saveToIndexedDB();
   }
 
