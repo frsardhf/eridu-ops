@@ -108,6 +108,15 @@ function toggleOtherSchools() {
             <StudentScanAvailabilityIcon :upgrade="option.value" class="chip-icon" />
             <span class="progress-chip-label">{{ $t(option.label) }}</span>
           </button>
+          <button
+            class="filter-chip filter-chip--icon filter-chip--progress"
+            :class="{ active: isActive('planning', 'weaponBelowCap') }"
+            :aria-pressed="isActive('planning', 'weaponBelowCap')"
+            type="button"
+            @click="toggle('planning', 'weaponBelowCap')"
+          >
+            <span class="progress-chip-label">{{ $t('filter.weaponBelowCap') }}</span>
+          </button>
         </div>
       </div>
       <!-- Type -->

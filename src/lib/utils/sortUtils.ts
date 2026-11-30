@@ -2,6 +2,8 @@ import { SortDirection, SortOption } from '@/types/header';
 import { StudentProps } from '@/types/student';
 import { StudentFilters, isFiltersEmpty } from '@/types/filter';
 import type { FormRecord } from '@/lib/db/database';
+import { getRecordedExclusiveWeaponLevel } from '@/lib/db/normalizeStudentForm';
+import { getExclusiveWeaponMaxLevel } from '@/lib/constants/gameConstants';
 import type { GameServer } from '@/types/server';
 import type { SkillLevels, PotentialLevels } from '@/types/upgrade';
 import { isScanUpgradeReady, isUpcomingOnServer } from './studentAvailabilityUtils';
@@ -65,7 +67,7 @@ function toComparableValue(
   option: SortOption,
   studentStore: Record<number, FormRecord>,
   resolveLocalized?: (category: ResolveCategory, key?: string) => string,
-): number | string {
+): number | string | null {
   switch (option) {
     case 'name':
       return student.Name ?? '';
@@ -77,6 +79,11 @@ function toComparableValue(
       return studentStore[student.Id]?.characterLevels?.current ?? 1;
     case 'grade':
       return studentStore[student.Id]?.gradeLevels?.current ?? student.StarGrade ?? 0;
+    case 'exclusiveWeapon': {
+      const form = studentStore[student.Id];
+      const cap = getExclusiveWeaponMaxLevel(form?.gradeLevels?.current ?? student.StarGrade);
+      return cap > 0 ? (getRecordedExclusiveWeaponLevel(form) ?? null) : null;
+    }
     case 'equipment':
       return sumEquipmentLevels(student, studentStore[student.Id]?.equipmentLevels);
     case 'skill':
@@ -103,6 +110,9 @@ function compareStudents(
 ): number {
   const aValue = toComparableValue(a, option, studentStore, resolveLocalized);
   const bValue = toComparableValue(b, option, studentStore, resolveLocalized);
+
+  // Keep unknown and unequipped weapon levels last in either direction.
+  if (aValue === null || bValue === null) return Number(aValue === null) - Number(bValue === null);
 
   let comparison: number;
   if (typeof aValue === 'string' || typeof bValue === 'string') {
@@ -197,16 +207,22 @@ export function splitAndSortStudents(params: SortStudentsParams): StudentSplit {
   const showFuturePlans = planning?.includes('future');
   const showMysticUnlock = planning?.includes('unlockMystic');
   const showFourthGear = planning?.includes('fourthGear');
+  const showWeaponBelowCap = planning?.includes('weaponBelowCap');
   for (const s of students) {
     const form = params.studentStore[s.Id];
     const isOwned = form?.isOwned !== false;
-    if (showFuturePlans || showMysticUnlock || showFourthGear) {
+    if (showFuturePlans || showMysticUnlock || showFourthGear || showWeaponBelowCap) {
+      const level = showWeaponBelowCap ? getRecordedExclusiveWeaponLevel(form) : undefined;
+      const matchesWeaponBelowCap =
+        level !== undefined &&
+        level < getExclusiveWeaponMaxLevel(form?.gradeLevels?.current ?? s.StarGrade);
       const availability = form?.scanObservation?.availability;
       const fourthGearTier = form?.exclusiveGearLevel?.current;
       const matchesReadyUpgrade =
         isOwned &&
         ((showMysticUnlock && isScanUpgradeReady('unlockMystic', availability, fourthGearTier)) ||
-          (showFourthGear && isScanUpgradeReady('fourthGear', availability, fourthGearTier))) &&
+          (showFourthGear && isScanUpgradeReady('fourthGear', availability, fourthGearTier)) ||
+          matchesWeaponBelowCap) &&
         !isUpcomingOnServer(s, params.server ?? 'global');
       const matchesFuturePlan = showFuturePlans && isFutureStudentPlan(form);
       if (!matchesReadyUpgrade && !matchesFuturePlan) continue;

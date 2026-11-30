@@ -5,6 +5,7 @@ export type SortOption =
   | 'bond'
   | 'level'
   | 'grade'
+  | 'exclusiveWeapon'
   | 'equipment'
   | 'skill'
   | 'potential'

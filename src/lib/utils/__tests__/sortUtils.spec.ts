@@ -115,6 +115,21 @@ describe('sortStudentsWithPins', () => {
     expect(sortBy('grade', 'desc')).toEqual(['Aru', 'Hina', 'Eimi']);
   });
 
+  it('sorts by current weapon level and keeps unknown and unequipped weapons last', () => {
+    const chiaki = makeStudent({ Id: 4, Name: 'Chiaki (Swimsuit)' });
+    const extra = {
+      students: [aru, eimi, hina, chiaki],
+      studentStore: {
+        1: { studentId: 1, gradeLevels: { current: 9 }, exclusiveWeaponLevels: { current: 1 } },
+        2: { studentId: 2, gradeLevels: { current: 6 }, exclusiveWeaponLevels: { current: 30 } },
+        3: { studentId: 3, gradeLevels: { current: 8 } },
+        4: { studentId: 4, gradeLevels: { current: 5 }, exclusiveWeaponLevels: { current: 1 } },
+      },
+    };
+    expect(sortBy('exclusiveWeapon', 'asc', extra)).toEqual(['Aru', 'Eimi', 'Hina', chiaki.Name]);
+    expect(sortBy('exclusiveWeapon', 'desc', extra)).toEqual(['Eimi', 'Aru', 'Hina', chiaki.Name]);
+  });
+
   it('sorts by total skill investment', () => {
     // skills: Aru 3+4+1+1=9, Eimi 5+10+10+10=35, Hina no form -> 0
     expect(sortBy('skill', 'desc')).toEqual(['Eimi', 'Aru', 'Hina']);
@@ -282,6 +297,40 @@ describe('splitAndSortStudents', () => {
       owned: [upcoming],
       unowned: [],
     });
+  });
+
+  it('shows equipped, known weapon levels strictly below each current grade cap', () => {
+    const extras = [
+      makeStudent({ Id: 4, Name: 'Unequipped' }),
+      makeStudent({ Id: 5, Name: 'Unrecruited' }),
+      makeStudent({ Id: 6, Name: 'UE1 with room' }),
+    ];
+    const split = splitAndSortStudents({
+      ...baseParams,
+      students: [...students, ...extras],
+      sortOption: 'exclusiveWeapon',
+      sortDirection: 'desc',
+      studentStore: {
+        1: { studentId: 1, gradeLevels: { current: 9 }, exclusiveWeaponLevels: { current: 1 } },
+        2: {
+          studentId: 2,
+          gradeLevels: { current: 8, target: 9 },
+          exclusiveWeaponLevels: { current: 50 },
+        },
+        3: { studentId: 3, gradeLevels: { current: 9 } },
+        4: { studentId: 4, gradeLevels: { current: 5, target: 9 } },
+        5: {
+          studentId: 5,
+          isOwned: false,
+          gradeLevels: { current: 6 },
+          exclusiveWeaponLevels: { current: 12 },
+        },
+        6: { studentId: 6, gradeLevels: { current: 6 }, exclusiveWeaponLevels: { current: 29 } },
+      },
+      filters: { ...EMPTY_FILTERS, planning: ['weaponBelowCap'] },
+    });
+    expect(split.owned.map((student) => student.Name)).toEqual(['UE1 with room', 'Aru']);
+    expect(split.unowned).toEqual([]);
   });
 
   it('treats Unarmed and SpecialArmor as the same armor filter category', () => {

@@ -18,7 +18,7 @@ const SORT_SECTIONS: Array<{ labelKey: string; options: SortOption[] }> = [
   { labelKey: 'sort.sectionInfo', options: ['id', 'name', 'default', 'school', 'club'] },
   {
     labelKey: 'sort.sectionProgress',
-    options: ['bond', 'level', 'grade', 'equipment', 'skill', 'potential'],
+    options: ['bond', 'level', 'grade', 'exclusiveWeapon', 'equipment', 'skill', 'potential'],
   },
 ];
 </script>
