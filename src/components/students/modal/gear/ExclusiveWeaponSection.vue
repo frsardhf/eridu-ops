@@ -2,7 +2,11 @@
 import { computed, toRef } from 'vue';
 import { useStudentGearDisplay } from '@/composables/useStudentGearDisplay';
 import { makeCurrentTargetPair } from '@/lib/utils/upgradeUtils';
-import { MAX_GRADE, WEAPON_STAR_THRESHOLD as TRESHOLD } from '@/lib/constants/gameConstants';
+import {
+  MAX_GRADE,
+  WEAPON_STAR_THRESHOLD as TRESHOLD,
+  getExclusiveWeaponMaxLevel,
+} from '@/lib/constants/gameConstants';
 import { $t } from '@/locales';
 import { StudentProps } from '@/types/student';
 import type { GradeLevels } from '@/types/gear';
@@ -11,10 +15,12 @@ import StarRatingGroup from '@/components/students/modal/shared/StarRatingGroup.
 const props = defineProps<{
   student: StudentProps;
   gradeLevels: GradeLevels;
+  exclusiveWeaponLevel?: number;
 }>();
 
 const emit = defineEmits<{
   (e: 'update-grade', current: number, target: number): void;
+  (e: 'update-weapon-level', level: number | undefined): void;
 }>();
 
 const { isMaxGrade, isWeaponLocked, currentGrade, targetGrade, getWeaponIconUrl } =
@@ -50,6 +56,17 @@ const { updateCurrent: updateCurrentGrade, updateTarget: updateTargetGrade } =
     1,
     () => MAX_GRADE,
   );
+
+const maxWeaponLevel = computed(() => getExclusiveWeaponMaxLevel(currentGrade.value));
+
+function updateWeaponLevel(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  if (!input.validity.valid) {
+    input.value = props.exclusiveWeaponLevel?.toString() ?? '';
+    return;
+  }
+  emit('update-weapon-level', input.value === '' ? undefined : input.valueAsNumber);
+}
 </script>
 
 <template>
@@ -100,6 +117,20 @@ const { updateCurrent: updateCurrentGrade, updateTarget: updateTargetGrade } =
         </div>
       </div>
     </div>
+
+    <label v-if="!isWeaponLocked" class="weapon-level-control">
+      <span>{{ $t('exclusiveWeaponLevel') }}</span>
+      <input
+        :value="exclusiveWeaponLevel ?? ''"
+        :placeholder="$t('unknown')"
+        type="number"
+        name="exclusive-weapon-level"
+        min="1"
+        :max="maxWeaponLevel"
+        @change="updateWeaponLevel"
+        @keydown.enter.prevent="($event.currentTarget as HTMLInputElement).blur()"
+      />
+    </label>
   </div>
 </template>
 
@@ -226,6 +257,36 @@ const { updateCurrent: updateCurrentGrade, updateTarget: updateTargetGrade } =
   color: var(--text-secondary);
   font-size: 1.5em;
   border-radius: 8px;
+}
+
+.weapon-level-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.weapon-level-control input {
+  width: 6.5rem;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--input-color, var(--background-primary));
+  color: var(--text-primary);
+  font: inherit;
+  text-align: center;
+}
+
+.weapon-level-control input:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
 }
 
 @media (max-width: 520px) {

@@ -148,6 +148,36 @@ describe('student form hydration when navigating students', () => {
     expect(DEFAULT_POTENTIAL_LEVELS.maxhp).toEqual({ current: 0, target: 0 });
   });
 
+  it('keeps current weapon level separate from grade and resets it on student navigation', async () => {
+    storage.get.mockImplementation(async (id) =>
+      id === firstStudent.Id
+        ? {
+            studentId: id,
+            gradeLevels: { current: 9, target: 9 },
+            scanObservation: { observedAt: '2026-11-29T00:00:00Z', weaponLevel: 60 },
+          }
+        : undefined,
+    );
+    const { selected, form } = mountForm();
+    await form.loadFromIndexedDB();
+    expect(form.exclusiveWeaponLevels.value.current).toBe(60);
+    form.handleExclusiveWeaponLevelInput(61);
+    expect(form.exclusiveWeaponLevels.value.current).toBe(60);
+    form.handleExclusiveWeaponLevelInput(1);
+    expect(form.exclusiveWeaponLevels.value.current).toBe(1);
+    expect(form.gradeLevels.value.current).toBe(9);
+    form.handleGradeUpdate(5, 9);
+    expect(form.exclusiveWeaponLevels.value.current).toBeUndefined();
+    form.handleExclusiveWeaponLevelInput(1);
+    expect(form.exclusiveWeaponLevels.value.current).toBeUndefined();
+    form.handleGradeUpdate(6, 9);
+    form.handleExclusiveWeaponLevelInput(30);
+    expect(form.exclusiveWeaponLevels.value.current).toBe(30);
+    selected.value = secondStudent;
+    await form.loadFromIndexedDB();
+    expect(form.exclusiveWeaponLevels.value.current).toBeUndefined();
+  });
+
   it('uses the active student defaults for ownership-only records', async () => {
     const { selected, form } = mountForm();
     await form.loadFromIndexedDB();

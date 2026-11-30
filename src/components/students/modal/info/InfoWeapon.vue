@@ -11,6 +11,7 @@ const props = defineProps<{
   gradeLevels: GradeLevels;
   equipmentLevels: EquipmentLevels;
   exclusiveGearLevel: ExclusiveGearLevel;
+  exclusiveWeaponLevel?: number;
 }>();
 
 const { isWeaponLocked, blueStars, getWeaponIconUrl } = useStudentGearDisplay(
@@ -42,6 +43,11 @@ const { isWeaponLocked, blueStars, getWeaponIconUrl } = useStudentGearDisplay(
           </svg>
         </div>
       </div>
+
+      <span v-if="!isWeaponLocked && exclusiveWeaponLevel !== undefined" class="weapon-level-badge">
+        <span class="sr-only">{{ $t('exclusiveWeaponLevel') }}</span>
+        Lv. {{ exclusiveWeaponLevel }}
+      </span>
 
       <div v-if="!isWeaponLocked" class="stars-overlay">
         <span
@@ -116,6 +122,25 @@ const { isWeaponLocked, blueStars, getWeaponIconUrl } = useStudentGearDisplay(
   color: var(--text-secondary);
   font-size: 1.5em;
   border-radius: 8px;
+}
+
+.weapon-level-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 0.875rem;
+  font-style: italic;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .stars-overlay {

@@ -17,6 +17,7 @@ import {
   GradeLevels,
   GradeInfos,
   ExclusiveGearLevel,
+  ExclusiveWeaponLevels,
   getEquipmentSlotUnlockLevel,
 } from '../../types/gear';
 import {
@@ -37,6 +38,7 @@ import {
   BOND_MILESTONE_LEVEL,
   MAX_BOND_LEVEL,
   MAX_GRADE,
+  getExclusiveWeaponMaxLevel,
   MAX_EXCLUSIVE_GEAR_LEVEL,
   UNIQUE_ITEM_EQUIP_BOND_RANK,
   UNIQUE_ITEM_TIER_2_BOND_RANK,
@@ -138,6 +140,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   // Gear slice
   const equipmentLevels = ref<EquipmentLevels>({});
   const gradeLevels = ref<GradeLevels>({});
+  const exclusiveWeaponLevels = ref<ExclusiveWeaponLevels>({});
   const gradeInfos = ref<GradeInfos>({});
   const exclusiveGearLevel = ref<ExclusiveGearLevel>({});
 
@@ -169,6 +172,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   } = useDebouncedFormPersistence({
     isVisible: opts.isVisible ?? (() => true),
     refs: {
+      exclusiveWeaponLevels,
       characterLevels,
       skillLevels,
       potentialLevels,
@@ -182,7 +186,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
       bondDetailData,
       otherExpData,
     },
-    defaults: () => buildDefaultFormData(student()),
+    defaults: () => ({ ...buildDefaultFormData(student()), exclusiveWeaponLevels: {} }),
     loadFn: (staged) => loadFormDataToRefs(student().Id, staged, buildDefaultFormData(student())),
     saveFn: async () => {
       const saved = await saveFormData(
@@ -193,6 +197,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
           potentialLevels: potentialLevels.value,
           equipmentLevels: { ...equipmentLevels.value },
           gradeLevels: { ...gradeLevels.value },
+          exclusiveWeaponLevels: { ...exclusiveWeaponLevels.value },
           gradeInfos: { ...gradeInfos.value },
           exclusiveGearLevel: { ...exclusiveGearLevel.value },
           giftFormData: giftFormData.value,
@@ -214,6 +219,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
       redoStack.value = [];
     },
     watchSources: [
+      exclusiveWeaponLevels,
       characterLevels,
       skillLevels,
       potentialLevels,
@@ -539,8 +545,23 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   function handleGradeUpdate(current: number, target: number) {
     if (current < 1 || current > MAX_GRADE || target < current || target > MAX_GRADE) return;
     if (!gradeLevels.value) return;
+    const level = exclusiveWeaponLevels.value.current;
+    if (
+      current !== gradeLevels.value.current &&
+      level !== undefined &&
+      level > getExclusiveWeaponMaxLevel(current)
+    ) {
+      exclusiveWeaponLevels.value = {};
+    }
     gradeLevels.value.current = current;
     gradeLevels.value.target = target;
+  }
+
+  function handleExclusiveWeaponLevelInput(level: number | undefined) {
+    if (level === exclusiveWeaponLevels.value.current) return;
+    const max = getExclusiveWeaponMaxLevel(gradeLevels.value.current ?? 0);
+    if (level !== undefined && (!Number.isInteger(level) || level < 1 || level > max)) return;
+    exclusiveWeaponLevels.value = level === undefined ? {} : { current: level };
   }
 
   function handleGradeInfoUpdate(owned: number, price: number, purchasable: number) {
@@ -873,6 +894,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     potentialLevels,
     equipmentLevels,
     gradeLevels,
+    exclusiveWeaponLevels,
     gradeInfos,
     exclusiveGearLevel,
     giftFormData,
@@ -942,6 +964,7 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     // --- Gear handlers ---
     handleEquipmentUpdate,
     handleGradeUpdate,
+    handleExclusiveWeaponLevelInput,
     handleGradeInfoUpdate,
     handleExclusiveGearUpdate,
     toggleMaxAllGears,

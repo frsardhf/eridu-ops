@@ -209,6 +209,7 @@ const {
   gradeInfos,
   equipmentMaterialsNeeded,
   exclusiveGearLevel,
+  exclusiveWeaponLevels,
   allGearsMaxed,
   targetGearsMaxed,
   hasExclusiveGear,
@@ -217,6 +218,7 @@ const {
   handleEquipmentUpdate,
   handleGradeUpdate,
   handleGradeInfoUpdate,
+  handleExclusiveWeaponLevelInput,
   toggleMaxAllGears,
   toggleMaxTargetGears,
   handleExclusiveGearUpdate,
@@ -749,6 +751,7 @@ watch(
                       :grade-levels="gradeLevels"
                       :equipment-levels="equipmentLevels"
                       :exclusive-gear-level="exclusiveGearLevel"
+                      :exclusive-weapon-level="exclusiveWeaponLevels.current"
                     />
 
                     <InfoGear
@@ -835,7 +838,9 @@ watch(
                     <ExclusiveWeaponSection
                       :student="activeStyleStudent!"
                       :grade-levels="gradeLevels"
+                      :exclusive-weapon-level="exclusiveWeaponLevels.current"
                       @update-grade="handleGradeUpdate"
+                      @update-weapon-level="handleExclusiveWeaponLevelInput"
                     />
 
                     <MaterialsSection
