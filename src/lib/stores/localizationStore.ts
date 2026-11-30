@@ -67,10 +67,13 @@ export const localizationData = ref<SchaleLocalization | null>(null);
 // Cache-first (IndexedDB) and non-fatal: a failure must never block the data
 // pipeline. With a warm student cache and no localization, resolveLocalized
 // falls back to raw keys, which beats an empty screen.
-export async function initializeLocalizationData(lang?: string): Promise<void> {
-  const target = lang ?? currentLanguage.value;
+export async function initializeLocalizationData(
+  language = currentLanguage.value,
+  isCurrent: () => boolean = () => language === currentLanguage.value,
+): Promise<void> {
   try {
-    localizationData.value = await loadLocalizationData(target);
+    const data = await loadLocalizationData(language);
+    if (isCurrent()) localizationData.value = data;
   } catch (error) {
     console.error('Localization load failed:', error);
   }

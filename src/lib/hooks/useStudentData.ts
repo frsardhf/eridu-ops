@@ -42,16 +42,13 @@ import {
   getAllStudents,
   getAllItems,
   getAllFormData,
-  saveStudents,
-  saveItems,
-  saveEquipment,
   needsRefresh,
-  updateCacheMetadata,
+  saveCatalogData,
 } from '../services/dbService';
 import { migrateFromLocalStorageToIndexedDB } from '../utils/migration';
 import type { FormRecord } from '../db/database';
 import { batchSetStudentData, studentDataStore } from '../stores/studentStore';
-import { initializeAllCaches } from '../stores/resourceCacheStore';
+import { publishResourceCaches, readResourceCaches } from '../stores/resourceCacheStore';
 import {
   currentLanguage,
   initializeLocalizationData,
@@ -59,6 +56,7 @@ import {
 } from '../stores/localizationStore';
 import {
   fetchAllData,
+  isCompleteCatalog,
   loadLocalizationData,
   refreshLocalizationData,
 } from '../services/schaleDbFetchService';
@@ -71,56 +69,78 @@ import { attachElephIcons, toRecordById } from '../utils/studentDataHydrationUti
 
 // --- One-shot lifecycle guards (shared across all hook calls) ---
 let _langChangeTimer: ReturnType<typeof setTimeout> | null = null;
-// Monotonic counter for language reinitializations; a reinit only applies its
-// result if it's still the latest, so rapid toggling can't apply stale data.
-let _langReqSeq = 0;
+let _catalogGeneration = 0;
+let _catalogPublication = Promise.resolve();
+
+function captureCatalogSelection() {
+  const language = currentLanguage.value;
+  const generation = _catalogGeneration;
+  return {
+    language,
+    isCurrent: () => generation === _catalogGeneration && language === currentLanguage.value,
+  };
+}
+
+type CatalogSelection = ReturnType<typeof captureCatalogSelection>;
+
+// Fetches may overlap. Serialize the short publication phase with cache-only
+// reloads so an older cache snapshot never reaches the UI after a newer one.
+function publishCatalog(publish: () => Promise<void>): Promise<void> {
+  const pending = _catalogPublication.then(publish);
+  _catalogPublication = pending.catch(() => {});
+  return pending;
+}
 let _isInitialized = false;
 let _initPromise: Promise<void> | null = null;
 
 // --- Load pipeline (writes masterDataStore) ---
 
-async function loadFromCache() {
-  try {
-    // Equipment isn't read here: processAndPopulateData only needs students +
-    // items (gift derivations), and initializeAllCaches loads equipment itself.
-    const [students, items] = await Promise.all([getAllStudents(), getAllItems()]);
-
-    await processAndPopulateData(toRecordById(students), toRecordById(items));
-  } catch (error) {
-    console.error('Error loading from cache:', error);
-  }
+function loadFromCache(selection: CatalogSelection): Promise<void> {
+  return publishCatalog(async () => {
+    if (!selection.isCurrent()) return;
+    try {
+      const [students, items] = await Promise.all([getAllStudents(), getAllItems()]);
+      await processAndPopulateData(
+        toRecordById(students),
+        toRecordById(items),
+        selection.isCurrent,
+      );
+    } catch (error) {
+      console.error('Error loading from cache:', error);
+    }
+  });
 }
 
-async function refreshSchaleDBData() {
+async function loadCatalog(selection: CatalogSelection, mode: 'refresh' | 'language') {
+  const { language, isCurrent } = selection;
+  if (!isCurrent()) return;
   try {
-    console.log('Fetching fresh data from SchaleDB...');
-    // Localization refreshes on the same cycle so labels and data can't drift;
-    // its failure is non-fatal (the previously applied strings stay in place).
-    const [{ students, items, equipment }, localization] = await Promise.all([
-      fetchAllData(currentLanguage.value),
-      refreshLocalizationData(currentLanguage.value).catch(() => null),
+    const [data, localization] = await Promise.all([
+      fetchAllData(language),
+      mode === 'refresh'
+        ? refreshLocalizationData(language).catch(() => null)
+        : loadLocalizationData(language),
     ]);
-    // A failed fetch returns empty objects; don't overwrite the cache with them.
-    if (!students || Object.keys(students).length === 0) {
+    if (!isCurrent()) return;
+    if (!isCompleteCatalog(data)) {
       markLoadErrorIfEmpty();
       return;
     }
 
-    const saved = await Promise.all([
-      saveStudents(Object.values(students)),
-      saveItems(Object.values(items)),
-      saveEquipment(Object.values(equipment)),
-    ]);
-    if (saved.some((success) => !success)) throw new Error('Failed to persist refreshed data.');
-
-    await updateCacheMetadata();
-    await processAndPopulateData(students, items, localization ?? undefined);
-    loadError.value = false;
-
-    console.log('Background refresh completed successfully');
+    await publishCatalog(async () => {
+      if (!isCurrent()) return;
+      const saved = await saveCatalogData(data, isCurrent);
+      if (!isCurrent()) return;
+      if (!saved) throw new Error('Failed to persist localized catalog.');
+      await processAndPopulateData(data.students, data.items, isCurrent, localization ?? undefined);
+      if (isCurrent()) loadError.value = false;
+    });
   } catch (error) {
-    console.error('Background refresh failed:', error);
+    if (!isCurrent()) return;
+    console.error('Catalog load failed:', error);
     markLoadErrorIfEmpty();
+  } finally {
+    if (mode === 'language' && isCurrent()) isLoading.value = false;
   }
 }
 
@@ -135,13 +155,19 @@ function markLoadErrorIfEmpty() {
 async function processAndPopulateData(
   students: Record<string, StudentProps>,
   items: Record<string, ResourceProps>,
+  isCurrent: () => boolean,
   localization?: SchaleLocalization,
 ) {
   // Single item/equipment source: resourceCacheStore reads both tables merged
   // with inventory quantities here, and per-id updates keep it current after
   // inventory edits. Nothing else holds a copy.
-  await initializeAllCaches();
-  await preloadStudentStore();
+  if (!isCurrent()) return;
+  const forms = await readStudentForms();
+  if (!isCurrent()) return;
+  const resources = await readResourceCaches();
+  if (!isCurrent()) return;
+  if (forms) batchSetStudentData(forms);
+  publishResourceCaches(resources);
 
   // On a language switch, swap localization in the same synchronous block as the
   // student/gift data so the grid and its school/club labels never render a mix
@@ -170,7 +196,7 @@ async function processAndPopulateData(
   preloadAllStudentsData(studentData.value, studentDataStore.value);
 }
 
-async function preloadStudentStore() {
+async function readStudentForms(): Promise<Record<number, FormRecord> | null> {
   try {
     const allFormData = await getAllFormData();
     const numericKeyData: Record<number, FormRecord> = {};
@@ -179,41 +205,37 @@ async function preloadStudentStore() {
       if (isSecondaryStudent(id)) return;
       numericKeyData[id] = formData;
     });
-    batchSetStudentData(numericKeyData);
+    return numericKeyData;
   } catch (error) {
     console.error('Error preloading student store:', error);
+    return null;
   }
 }
 
 async function initializeData() {
+  const selection = captureCatalogSelection();
   try {
     isLoading.value = true;
     loadError.value = false;
-
-    await Promise.all([migrateFromLocalStorageToIndexedDB(), initializeLocalizationData()]);
+    await Promise.all([
+      migrateFromLocalStorageToIndexedDB(),
+      initializeLocalizationData(selection.language, selection.isCurrent),
+    ]);
 
     loadUiPrefs();
-    await loadFromCache();
-
+    await loadFromCache(selection);
+    if (!selection.isCurrent()) return;
     if (Object.keys(studentData.value).length === 0) {
-      // Empty cache (first visit): the fetch IS the initial load, so run it in
-      // the foreground; on failure markLoadErrorIfEmpty surfaces the banner.
-      await refreshSchaleDBData();
-    } else {
-      const shouldRefresh = await needsRefresh(7);
-      if (shouldRefresh) {
-        console.log('Cache is stale, triggering background refresh...');
-        refreshSchaleDBData();
-      }
+      await loadCatalog(selection, 'refresh');
+    } else if (await needsRefresh(7)) {
+      void loadCatalog(selection, 'refresh');
     }
-
-    isReady.value = true;
-    isLoading.value = false;
   } catch (error) {
     console.error('Error initializing data:', error);
-    isLoading.value = false;
+    if (selection.isCurrent()) markLoadErrorIfEmpty();
+  } finally {
     isReady.value = true;
-    markLoadErrorIfEmpty();
+    if (selection.isCurrent()) isLoading.value = false;
   }
 }
 
@@ -228,47 +250,12 @@ async function retryDataLoad() {
 // user's forms/inventory differ, so re-reading IndexedDB and reprocessing is
 // enough (and far cheaper than the old full refresh).
 async function reinitializeData() {
+  const selection = captureCatalogSelection();
   isLoading.value = true;
   try {
-    await loadFromCache();
-  } catch (error) {
-    console.error('Data reload failed:', error);
+    await loadFromCache(selection);
   } finally {
-    isLoading.value = false;
-  }
-}
-
-// Coordinated language switch: fetch the target language's student data and
-// localization together (both cached per language), then commit them in one tick
-// via processAndPopulateData so labels and the grid switch atomically. Latest-
-// wins: a newer switch supersedes an in-flight one, and an empty (failed) fetch
-// leaves the current language untouched rather than wiping the UI.
-async function applyLanguage() {
-  const seq = ++_langReqSeq;
-  const targetLang = currentLanguage.value;
-  isLoading.value = true;
-  try {
-    const [data, localization] = await Promise.all([
-      fetchAllData(targetLang),
-      loadLocalizationData(targetLang),
-    ]);
-    if (seq !== _langReqSeq) return;
-    if (!data.students || Object.keys(data.students).length === 0) return;
-
-    const saved = await Promise.all([
-      saveStudents(Object.values(data.students)),
-      saveItems(Object.values(data.items)),
-      saveEquipment(Object.values(data.equipment)),
-    ]);
-    if (saved.some((success) => !success)) throw new Error('Failed to persist localized data.');
-    await updateCacheMetadata();
-
-    if (seq !== _langReqSeq) return;
-    await processAndPopulateData(data.students, data.items, localization);
-  } catch (error) {
-    console.error('Language load failed:', error);
-  } finally {
-    if (seq === _langReqSeq) isLoading.value = false;
+    if (selection.isCurrent()) isLoading.value = false;
   }
 }
 
@@ -281,12 +268,17 @@ export function useStudentData() {
     watch(
       () => currentLanguage.value,
       () => {
+        // Invalidate older requests during the debounce, including A → B → A.
+        _catalogGeneration++;
+        const selection = captureCatalogSelection();
+        isLoading.value = true;
         if (_langChangeTimer) clearTimeout(_langChangeTimer);
         _langChangeTimer = setTimeout(() => {
           _langChangeTimer = null;
-          applyLanguage();
+          void loadCatalog(selection, 'language');
         }, 200);
       },
+      { flush: 'sync' },
     );
 
     // Initialize data only once

@@ -4,6 +4,7 @@ import { db, arrayToRecord } from '../db/database';
 import { normalizeStudentForm } from '../db/normalizeStudentForm';
 import { isQuotaExceededError, clearImageCacheStorage } from '../utils/storageQuota';
 import { isSecondaryStudent } from '../constants/linkedStudents';
+import type { FetchedData } from '../../types/student';
 import type {
   StudentRecord,
   ItemRecord,
@@ -108,10 +109,47 @@ export async function needsRefresh(maxAgeDays: number = 7): Promise<boolean> {
 }
 
 /**
- * Update cache metadata after successful API fetch
+ * Save one complete catalog and its freshness marker together. Check the
+ * selection inside the transaction so a request superseded during a write
+ * cannot commit part of an older catalog.
  */
-export async function updateCacheMetadata(): Promise<void> {
-  await Promise.all([setMetadata('lastFetched', Date.now()), setMetadata('dataSource', 'api')]);
+export async function saveCatalogData(
+  data: FetchedData,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const superseded = new Error('Catalog request superseded.');
+  return withQuotaRetry(
+    async () => {
+      try {
+        return await db.transaction(
+          'rw',
+          [db.students, db.forms, db.items, db.equipment, db.metadata],
+          async () => {
+            if (!isCurrent()) return false;
+            const students = Object.values(data.students);
+            await seedDiscoveredStudents(students);
+            await Promise.all([db.students.clear(), db.items.clear(), db.equipment.clear()]);
+            await Promise.all([
+              db.students.bulkPut(students),
+              db.items.bulkPut(Object.values(data.items)),
+              db.equipment.bulkPut(Object.values(data.equipment)),
+              db.metadata.bulkPut([
+                { key: 'lastFetched', value: Date.now() },
+                { key: 'dataSource', value: 'api' },
+              ]),
+            ]);
+            if (!isCurrent()) throw superseded;
+            return true;
+          },
+        );
+      } catch (error) {
+        if (error === superseded) return false;
+        throw error;
+      }
+    },
+    'Error saving catalog data',
+    false,
+  );
 }
 
 // --- Student Operations ---
@@ -136,19 +174,23 @@ export async function getAllStudentsAsRecord(): Promise<Record<number, StudentRe
   return arrayToRecord(students);
 }
 
+async function seedDiscoveredStudents(students: StudentRecord[]): Promise<void> {
+  const knownIds = new Set(await db.students.toCollection().primaryKeys());
+  const discovered = students.filter((s) => !knownIds.has(s.Id) && !isSecondaryStudent(s.Id));
+  const existingForms = await db.forms.bulkGet(discovered.map((s) => s.Id));
+  const ownershipDefaults: FormRecord[] = discovered
+    .filter((_, index) => !existingForms[index])
+    .map((s) => ({ studentId: s.Id, isOwned: false }));
+  if (ownershipDefaults.length) await db.forms.bulkPut(ownershipDefaults);
+}
+
 /**
  * Save students (bulk upsert)
  */
 export async function saveStudents(students: StudentRecord[]): Promise<boolean> {
   try {
     await db.transaction('rw', db.students, db.forms, async () => {
-      const knownIds = new Set(await db.students.toCollection().primaryKeys());
-      const discovered = students.filter((s) => !knownIds.has(s.Id) && !isSecondaryStudent(s.Id));
-      const existingForms = await db.forms.bulkGet(discovered.map((s) => s.Id));
-      const ownershipDefaults: FormRecord[] = discovered
-        .filter((_, index) => !existingForms[index])
-        .map((s) => ({ studentId: s.Id, isOwned: false }));
-      if (ownershipDefaults.length) await db.forms.bulkPut(ownershipDefaults);
+      await seedDiscoveredStudents(students);
       await db.students.bulkPut(students);
     });
     return true;
@@ -180,19 +222,6 @@ export async function getAllItemsAsRecord(): Promise<Record<number, ItemRecord>>
   return arrayToRecord(items);
 }
 
-/**
- * Save items (bulk upsert)
- */
-export async function saveItems(items: ItemRecord[]): Promise<boolean> {
-  try {
-    await db.items.bulkPut(items);
-    return true;
-  } catch (error) {
-    console.error('Error saving items:', error);
-    return false;
-  }
-}
-
 // --- Equipment Operations ---
 
 /**
@@ -213,19 +242,6 @@ async function getAllEquipment(): Promise<EquipmentRecord[]> {
 export async function getAllEquipmentAsRecord(): Promise<Record<number, EquipmentRecord>> {
   const equipment = await getAllEquipment();
   return arrayToRecord(equipment);
-}
-
-/**
- * Save equipment (bulk upsert)
- */
-export async function saveEquipment(equipment: EquipmentRecord[]): Promise<boolean> {
-  try {
-    await db.equipment.bulkPut(equipment);
-    return true;
-  } catch (error) {
-    console.error('Error saving equipment:', error);
-    return false;
-  }
 }
 
 // --- Form Operations ---

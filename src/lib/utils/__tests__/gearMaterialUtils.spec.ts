@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import type { CachedResource } from '@/types/resource';
 import type { StudentProps } from '@/types/student';
@@ -5,6 +6,7 @@ import {
   calculateEquipmentCredits,
   calculateEquipmentMaterials,
   computeEquipmentSlotXpCost,
+  getMaxTierForTypeSync,
 } from '../gearMaterialUtils';
 import { allocateEquipmentBlueprints } from '../equipmentBlueprintUtils';
 
@@ -28,8 +30,10 @@ const catalog = vi.hoisted(() => {
   } satisfies Record<number, CachedResource>;
 });
 
+const activeCatalog = shallowRef<Record<number, CachedResource>>(catalog);
+
 vi.mock('@/lib/stores/resourceCacheStore', () => ({
-  getAllEquipmentFromCache: () => catalog,
+  getAllEquipmentFromCache: () => activeCatalog.value,
   getEquipmentDataByIdSync: (id: keyof typeof catalog) => catalog[id] ?? null,
   getResourceDataByIdSync: () => ({ ...catalog[1000], Id: 5, Name: 'Credits' }),
 }));
@@ -73,5 +77,23 @@ describe('first equip costs', () => {
     const direct = allocateEquipmentBlueprints(materials, fullStock);
     expect(direct.normalUsedById.get(1000)).toBe(1);
     expect(direct.generalUsedById.size).toBe(0);
+  });
+});
+
+describe('equipment catalog caps', () => {
+  it('derives each cap from the current catalog, including after an empty initial cache', () => {
+    try {
+      activeCatalog.value = {};
+      expect(getMaxTierForTypeSync('Hat')).toBe(0);
+
+      activeCatalog.value = catalog;
+      expect(getMaxTierForTypeSync('Hat')).toBe(2);
+
+      activeCatalog.value = { 1000: catalog[1000] };
+      expect(getMaxTierForTypeSync('Hat')).toBe(1);
+      expect(getMaxTierForTypeSync('Gloves')).toBe(0);
+    } finally {
+      activeCatalog.value = catalog;
+    }
   });
 });

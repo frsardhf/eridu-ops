@@ -1,3 +1,4 @@
+import { computed } from 'vue';
 import { StudentProps } from '../../types/student';
 import dataTable from '../../data/data.json';
 import {
@@ -316,18 +317,17 @@ export function getEquipXpItems(
   }));
 }
 
-const _maxTierByType = new Map<string, number>();
-
-export function getMaxTierForTypeSync(type: string): number {
-  if (_maxTierByType.has(type)) return _maxTierByType.get(type)!;
-
-  const equipments = getAllEquipmentFromCache();
-  let max = 0;
-  for (const item of Object.values(equipments)) {
-    if (item.Category === type && typeof item.Tier === 'number' && item.Tier > max) {
-      max = item.Tier;
+const maxTierByType = computed(() => {
+  const tiers = new Map<string, number>();
+  for (const item of Object.values(getAllEquipmentFromCache())) {
+    const previous = tiers.get(item.Category) ?? 0;
+    if (typeof item.Tier === 'number' && item.Tier > previous) {
+      tiers.set(item.Category, item.Tier);
     }
   }
-  _maxTierByType.set(type, max);
-  return max;
+  return tiers;
+});
+
+export function getMaxTierForTypeSync(type: string): number {
+  return maxTierByType.value.get(type) ?? 0;
 }

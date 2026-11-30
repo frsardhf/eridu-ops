@@ -36,7 +36,7 @@ function mergeWithInventory(
   return resources;
 }
 
-async function initializeItemsCache() {
+async function readItemsCache() {
   try {
     const [items, inventory] = await Promise.all([getAllItemsAsRecord(), getAllItemsInventories()]);
     const resources = mergeWithInventory(items, inventory);
@@ -45,33 +45,48 @@ async function initializeItemsCache() {
     for (const entity of Object.values(SYNTHETIC_ENTITIES)) {
       resources[entity.Id] ??= { ...entity, QuantityOwned: inventory[entity.Id] ?? 0 };
     }
-
-    itemsCache.value = resources;
-    isItemsLoaded.value = true;
+    return resources;
   } catch (error) {
     console.error('Failed to initialize items cache:', error);
+    return null;
   }
 }
 
-async function initializeEquipmentCache() {
+async function readEquipmentCache() {
   try {
     const [equipment, inventory] = await Promise.all([
       getAllEquipmentAsRecord(),
       getAllEquipmentInventories(),
     ]);
-    equipmentCache.value = mergeWithInventory(equipment, inventory);
-    isEquipmentLoaded.value = true;
+    return mergeWithInventory(equipment, inventory);
   } catch (error) {
     console.error('Failed to initialize equipment cache:', error);
+    return null;
   }
 }
 
-/**
- * Initialize all caches
- * Call this at app startup
- */
+export async function readResourceCaches() {
+  const [items, equipment] = await Promise.all([readItemsCache(), readEquipmentCache()]);
+  return { items, equipment };
+}
+
+export function publishResourceCaches({
+  items,
+  equipment,
+}: Awaited<ReturnType<typeof readResourceCaches>>) {
+  if (items) {
+    itemsCache.value = items;
+    isItemsLoaded.value = true;
+  }
+  if (equipment) {
+    equipmentCache.value = equipment;
+    isEquipmentLoaded.value = true;
+  }
+}
+
+/** Reload the item and equipment caches together. */
 export async function initializeAllCaches() {
-  await Promise.all([initializeItemsCache(), initializeEquipmentCache()]);
+  publishResourceCaches(await readResourceCaches());
 }
 
 /**

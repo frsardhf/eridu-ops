@@ -44,6 +44,12 @@ async function fetchData<T>(type: string, lang: string, maxRetries = 2): Promise
 const _dataCache = new Map<string, Promise<FetchedData>>();
 
 // `lang` is explicit (no store read here) so the service stays a pure I/O layer.
+export function isCompleteCatalog(data: FetchedData): boolean {
+  return [data.students, data.items, data.equipment].every(
+    (catalog) => catalog && Object.keys(catalog).length > 0,
+  );
+}
+
 export function fetchAllData(lang: string): Promise<FetchedData> {
   const cached = _dataCache.get(lang);
   if (cached) return cached;
@@ -60,7 +66,7 @@ export function fetchAllData(lang: string): Promise<FetchedData> {
   _dataCache.set(lang, promise);
   promise.then(
     (data) => {
-      if (!data.students || Object.keys(data.students).length === 0) _dataCache.delete(lang);
+      if (!isCompleteCatalog(data)) _dataCache.delete(lang);
     },
     () => _dataCache.delete(lang),
   );
