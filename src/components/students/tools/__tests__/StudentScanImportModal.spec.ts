@@ -188,6 +188,7 @@ it('previews one mock student with saved, scanned, and target values without wri
   };
   const saved: FormRecord = {
     studentId: student.Id,
+    isOwned: true,
     characterLevels: { current: 18, target: 25 },
     bondDetailData: { currentBond: 14, targetBond: 14 },
     equipmentLevels: {
@@ -282,6 +283,7 @@ it('filters mock students by changes and search without changing the selection',
   ];
   const saved: FormRecord[] = students.map(({ id }) => ({
     studentId: id,
+    isOwned: true,
     characterLevels: { current: 20, target: 20 },
     bondDetailData: { currentBond: 10, targetBond: 10 },
     equipmentLevels: { Hat: { current: 1, target: 1 } },

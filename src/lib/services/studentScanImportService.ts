@@ -85,8 +85,6 @@ interface PreparedRow {
   canApply: boolean;
 }
 
-type ScanApplyMode = 'full' | 'recruitment';
-
 // Keep validated source data separate from the editable preview shown by the UI.
 const preparedPreviews = new WeakMap<StudentScanImportPreview, PreparedRow[]>();
 
@@ -310,11 +308,7 @@ function parseObservation(
   return observation;
 }
 
-function mergeObservation(
-  observation: Observation,
-  existing: FormRecord | undefined,
-  mode: ScanApplyMode,
-) {
+function mergeObservation(observation: Observation, existing: FormRecord | undefined) {
   const { student, values, observedAt } = observation;
   const next: FormRecord = structuredClone(existing ?? buildDefaultFormData(student));
   next.studentId = student.Id;
@@ -324,13 +318,9 @@ function mergeObservation(
     observedFields.set(field, after);
     if (before !== after) changes.push({ field, before: before ?? null, after });
   }
-  if (next.isOwned === false) {
-    change('isOwned', false, true);
+  if (next.isOwned !== true) {
+    change('isOwned', next.isOwned, true);
     next.isOwned = true;
-  }
-  if (mode === 'recruitment' && next.scanObservation) {
-    next.scanObservation.recruitmentConfirmed = true;
-    return { next, changes, observedFields };
   }
 
   function pair(value: number, previous?: { current?: number; target?: number }) {
@@ -405,7 +395,15 @@ function mergeObservation(
     next.gradeLevels = pair(grade, next.gradeLevels);
   }
   const previousObservation = next.scanObservation;
-  next.scanObservation = { ...previousObservation, observedAt, recruitmentConfirmed: true };
+  next.scanObservation = {
+    observedAt,
+    ...(previousObservation?.weaponLevel !== undefined
+      ? { weaponLevel: previousObservation.weaponLevel }
+      : {}),
+    ...(previousObservation?.availability
+      ? { availability: previousObservation.availability }
+      : {}),
+  };
   if (observation.weaponAbsent) {
     observedFields.set('ue_level', 0);
     if (previousObservation?.weaponLevel !== undefined)
@@ -502,16 +500,16 @@ function buildReview(
   observation: Observation,
   before: FormRecord | undefined,
   merged: ReturnType<typeof mergeObservation> | undefined,
-  mode: ScanApplyMode | null,
+  isFresh: boolean,
 ): StudentScanReview {
   const { student } = observation;
   const saved = getReviewValues(student, before);
   const after = getReviewValues(student, merged?.next);
   const savedLevel = before?.characterLevels?.current ?? null;
-  const scannedLevel = mode === 'full' ? (observation.values.level ?? null) : null;
+  const scannedLevel = isFresh ? (observation.values.level ?? null) : null;
   const observed = merged?.observedFields ?? new Map<string, DisplayValue>();
   const issues = new Map<string, NonNullable<StudentScanReviewField['status']>>();
-  if (mode === 'full') {
+  if (isFresh) {
     for (const [key, status] of observation.reviewIssues) {
       const field = REVIEW_FIELD_ALIASES.get(key) ?? key;
       if (Object.hasOwn(saved, field) && !observed.has(field)) issues.set(field, status);
@@ -566,29 +564,15 @@ function buildReview(
   };
 }
 
-function getApplyMode(observedAt: string, existing: FormRecord | undefined): ScanApplyMode | null {
+function isNewerObservation(observedAt: string, existing: FormRecord | undefined): boolean {
   const previous = timestamp(existing?.scanObservation?.observedAt);
-  if (previous === null || Date.parse(observedAt) > Date.parse(previous)) return 'full';
-  if (
-    previous === observedAt &&
-    existing?.isOwned === false &&
-    !existing.scanObservation?.recruitmentConfirmed
-  ) {
-    // Reuse a previously imported scan to repair recruitment without replaying its values.
-    return 'recruitment';
-  }
-  return null;
+  return previous === null || Date.parse(observedAt) > Date.parse(previous);
 }
 
 function withoutObservationTimes(record: FormRecord): FormRecord {
   const result = structuredClone(record);
   if (!result.scanObservation) return result;
-  const {
-    observedAt: _observedAt,
-    recruitmentConfirmed: _recruitmentConfirmed,
-    availability,
-    ...rest
-  } = result.scanObservation;
+  const { weaponLevel, availability } = result.scanObservation;
   const cleanAvailability = availability
     ? (() => {
         const {
@@ -600,7 +584,7 @@ function withoutObservationTimes(record: FormRecord): FormRecord {
       })()
     : undefined;
   const comparable = {
-    ...rest,
+    ...(weaponLevel !== undefined ? { weaponLevel } : {}),
     ...(cleanAvailability && Object.keys(cleanAvailability).length > 0
       ? { availability: cleanAvailability }
       : {}),
@@ -689,18 +673,18 @@ export async function previewStudentScan(text: string): Promise<StudentScanImpor
         Object.keys(observation.values).length > 0 ||
         Object.keys(observation.availability).length > 0 ||
         observation.weaponAbsent === true;
-      const mode = getApplyMode(observation.observedAt, before);
-      if (!mode) warnings.push('An equal or newer scan observation is already stored.');
+      const isFresh = isNewerObservation(observation.observedAt, before);
+      if (!isFresh) warnings.push('An equal or newer scan observation is already stored.');
       if (!hasValues) warnings.push('No supported, unambiguous observed fields are available.');
-      const canApply = mode !== null && hasValues;
-      const merged = canApply ? mergeObservation(observation, before, mode) : undefined;
+      const canApply = isFresh && hasValues;
+      const merged = canApply ? mergeObservation(observation, before) : undefined;
       if (!canApply) preview.skippedRows++;
       preview.students.push({
         studentId: observation.student.Id,
         name: observation.student.Name,
         observedAt: observation.observedAt,
         changes: merged?.changes ?? [],
-        review: buildReview(observation, before, merged, mode),
+        review: buildReview(observation, before, merged, isFresh),
         warnings,
         canApply,
       });
@@ -738,13 +722,16 @@ export async function applyStudentScan(
     candidates.forEach(({ observation, before, canApply }, index) => {
       const studentId = observation.student.Id;
       const current = existing[index];
-      const mode = getApplyMode(observation.observedAt, current);
       // A concurrent manual edit or import requires a fresh review, not an unseen merge.
-      if (!canApply || !mode || !sameValue(current, before)) {
+      if (
+        !canApply ||
+        !isNewerObservation(observation.observedAt, current) ||
+        !sameValue(current, before)
+      ) {
         result.skippedStudentIds.push(studentId);
         return;
       }
-      const { next } = mergeObservation(observation, current, mode);
+      const { next } = mergeObservation(observation, current);
       writes.push(next);
       result.updatedRecords[studentId] = next;
       result.updatedStudentIds.push(studentId);

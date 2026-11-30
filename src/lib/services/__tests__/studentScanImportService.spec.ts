@@ -364,7 +364,6 @@ describe('student scanner apply', () => {
     expect(saved.exclusiveGearLevel).toEqual({ current: 2, target: 2 });
     expect(saved.scanObservation).toEqual({
       observedAt: new Date(LATE).toISOString(),
-      recruitmentConfirmed: true,
       weaponLevel: 50,
       availability: {
         observedAt: new Date(LATE).toISOString(),
@@ -385,12 +384,13 @@ describe('student scanner apply', () => {
   });
 
   it('preserves unread slices and known weapon grade when no weapon badge was read', async () => {
+    const legacyObservation = { observedAt: EARLY, weaponLevel: 50, recruitmentConfirmed: true };
     const initial: FormRecord = {
       studentId: 10000,
       isOwned: true,
       gradeLevels: { current: 8, target: 9 },
       exclusiveGearLevel: { current: 2, target: 2 },
-      scanObservation: { observedAt: EARLY, weaponLevel: 50 },
+      scanObservation: legacyObservation,
     };
     state.forms.set(10000, structuredClone(initial));
     await applyStudentScan(
@@ -400,8 +400,9 @@ describe('student scanner apply', () => {
     expect(state.forms.get(10000)).toMatchObject({
       gradeLevels: initial.gradeLevels,
       exclusiveGearLevel: initial.exclusiveGearLevel,
-      scanObservation: { weaponLevel: 50, recruitmentConfirmed: true },
+      scanObservation: { weaponLevel: 50 },
     });
+    expect(state.forms.get(10000)?.scanObservation).not.toHaveProperty('recruitmentConfirmed');
   });
 
   it('can resolve a weapon grade from its observed blue-star count, but ignores contradictory rarity', async () => {
@@ -439,15 +440,20 @@ describe('student scanner apply', () => {
     expect(state.history).not.toHaveBeenCalled();
   });
 
-  it('leaves ownership unset and retains within-level bond EXP when that level was unchanged', async () => {
+  it('saves recruitment directly and retains within-level bond EXP when that level was unchanged', async () => {
     state.forms.set(10000, {
       studentId: 10000,
       bondDetailData: { currentBond: 20, currentBondExp: 10, targetBond: 25, targetBondExp: 30 },
     });
-    await applyStudentScan(await previewStudentScan(scan([row(10000, { bond: 20 })])), [10000]);
+    const preview = await previewStudentScan(scan([row(10000, { bond: 20 })]));
+    expect(preview.students[0].changes).toContainEqual({
+      field: 'isOwned',
+      before: null,
+      after: true,
+    });
+    await applyStudentScan(preview, [10000]);
     const saved = state.forms.get(10000)!;
-    expect(saved.isOwned).toBeUndefined();
-    expect(saved.scanObservation?.recruitmentConfirmed).toBe(true);
+    expect(saved.isOwned).toBe(true);
     expect(saved.bondDetailData).toEqual({
       currentBond: 20,
       currentBondExp: 10,
@@ -482,13 +488,12 @@ describe('student scanner apply', () => {
         characterLevels: { current: 80, target: 90 },
         scanObservation: {
           observedAt: new Date(LATE).toISOString(),
-          recruitmentConfirmed: true,
         },
       });
     },
   );
 
-  it('repairs legacy same-capture recruitment without replaying progression, goals, or availability', async () => {
+  it('skips an identical legacy capture for an explicitly unowned student', async () => {
     const initial: FormRecord = {
       studentId: 10000,
       isOwned: false,
@@ -523,27 +528,24 @@ describe('student scanner apply', () => {
         ),
       ]),
     );
-    expect(preview.students[0].canApply).toBe(true);
-    expect(preview.students[0].changes).toEqual([{ field: 'isOwned', before: false, after: true }]);
+    expect(preview.students[0].canApply).toBe(false);
+    expect(preview.students[0].changes).toEqual([]);
 
     const result = await applyStudentScan(preview, [10000]);
-    expect(result.updatedStudentIds).toEqual([10000]);
-    expect(state.forms.get(10000)).toEqual({
-      ...initial,
-      isOwned: true,
-      scanObservation: { ...initial.scanObservation, recruitmentConfirmed: true },
-    });
+    expect(result.skippedStudentIds).toEqual([10000]);
+    expect(state.forms.get(10000)).toEqual(initial);
+    expect(state.history).not.toHaveBeenCalled();
   });
 
-  it('does not let an already confirmed capture undo a later manual unrecruit', async () => {
+  it('does not let a repeated capture undo a later manual unrecruit', async () => {
     state.forms.set(10000, {
       studentId: 10000,
       isOwned: false,
       characterLevels: { current: 85, target: 90 },
-      scanObservation: { observedAt: LATE },
+      scanObservation: { observedAt: EARLY },
     });
     await applyStudentScan(await previewStudentScan(scan([row()])), [10000]);
-    expect(state.forms.get(10000)?.scanObservation?.recruitmentConfirmed).toBe(true);
+    expect(state.forms.get(10000)?.isOwned).toBe(true);
 
     const manuallyUnrecruited = { ...state.forms.get(10000)!, isOwned: false };
     state.forms.set(10000, structuredClone(manuallyUnrecruited));
@@ -556,10 +558,10 @@ describe('student scanner apply', () => {
     expect(state.history).not.toHaveBeenCalled();
   });
 
-  it('does not repair recruitment from an older or unusable legacy capture', async () => {
+  it('preserves recruitment when a capture is older or lacks usable data', async () => {
     for (const [observedAt, current] of [
       [EARLY, { level: 90 }],
-      [LATE, { level: 150, basic: 99 }],
+      [LATER, { level: 150, basic: 99 }],
     ] as const) {
       const initial: FormRecord = {
         studentId: 10000,
@@ -630,7 +632,7 @@ describe('student scanner apply', () => {
     const result = await applyStudentScan(preview, [10000, 999999]);
     expect(result.updatedStudentIds).toEqual([10000]);
     expect(state.forms.get(10000)?.characterLevels?.current).toBe(80);
-    expect(state.forms.get(10000)?.scanObservation?.recruitmentConfirmed).toBe(true);
+    expect(state.forms.get(10000)?.isOwned).toBe(true);
     expect(state.forms.has(10001)).toBe(false);
   });
 

@@ -60,7 +60,6 @@ export interface FormRecord {
   /** Latest accepted local screenshot observation; upgrade targets remain separate. */
   scanObservation?: {
     observedAt: string;
-    recruitmentConfirmed?: true;
     weaponLevel?: number;
     availability?: {
       observedAt: string;
