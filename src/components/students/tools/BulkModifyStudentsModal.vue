@@ -16,6 +16,7 @@ import { isQuotaExceededError, clearImageCacheStorage } from '@/lib/utils/storag
 import StarIcon from '@/components/shared/StarIcon.vue';
 import LoadingSpinner from '@/components/shared/LoadingSpinner.vue';
 import {
+  getExclusiveWeaponMaxLevel,
   MAX_LEVEL,
   MAX_BOND_LEVEL,
   MIN_BOND_LEVEL,
@@ -30,6 +31,7 @@ import { useAnalytics } from '@/lib/hooks/useAnalytics';
 type OwnershipFilter = 'all' | 'owned' | 'unowned';
 
 const BULK_CONFIRM_THRESHOLD = 100;
+const MAX_WEAPON_LEVEL = getExclusiveWeaponMaxLevel(MAX_GRADE);
 
 const props = defineProps<{
   students: StudentProps[];
@@ -58,6 +60,7 @@ type BulkFieldValues = {
   equipmentTierSlot3: string;
   equipmentTargetSlot3: string;
   gradeLevel: string;
+  exclusiveWeaponLevel: string;
   potentialLevel: string;
 };
 
@@ -100,6 +103,7 @@ const fieldValues = ref<BulkFieldValues>({
   equipmentTierSlot3: '',
   equipmentTargetSlot3: '',
   gradeLevel: '',
+  exclusiveWeaponLevel: '',
   potentialLevel: '',
 });
 
@@ -178,6 +182,7 @@ const overwriteCount = computed(() => {
 function buildPatchFromFields(): BulkFormPatch {
   const fv = fieldValues.value;
   const targets = enableTargets.value;
+  const weaponLevel = Number(fv.exclusiveWeaponLevel);
 
   return {
     bondLevel: parseOptionalInt(fv.bond, MIN_BOND_LEVEL, MAX_BOND_LEVEL),
@@ -202,14 +207,33 @@ function buildPatchFromFields(): BulkFormPatch {
     equipmentTierSlot3: parseOptionalInt(fv.equipmentTierSlot3, 0, 10),
     equipmentTargetSlot3: targets ? parseOptionalInt(fv.equipmentTargetSlot3, 0, 10) : null,
     gradeLevel: parseOptionalInt(fv.gradeLevel, 1, MAX_GRADE),
+    exclusiveWeaponLevel:
+      Number.isInteger(weaponLevel) && weaponLevel >= 1 && weaponLevel <= MAX_WEAPON_LEVEL
+        ? weaponLevel
+        : null,
     potentialLevel: parseOptionalInt(fv.potentialLevel, 0, MAX_POTENTIAL_LEVEL),
   };
 }
 
-const hasAnyPatchValue = computed(() => {
-  const patch = buildPatchFromFields();
-  return Object.values(patch).some((value) => value !== null);
+const formPatch = computed(buildPatchFromFields);
+const weaponLevelSkippedCount = computed(() => {
+  const { exclusiveWeaponLevel, gradeLevel } = formPatch.value;
+  if (!isFormDataLoaded.value || exclusiveWeaponLevel === null) return 0;
+  return props.students.filter((student) => {
+    if (!selectedIdSet.value.has(student.Id)) return false;
+    const grade =
+      gradeLevel ?? allFormData.value[student.Id]?.gradeLevels?.current ?? student.StarGrade;
+    return exclusiveWeaponLevel > getExclusiveWeaponMaxLevel(grade);
+  }).length;
 });
+
+const hasAnyPatchValue = computed(() =>
+  Object.entries(formPatch.value).some(
+    ([field, value]) =>
+      value !== null &&
+      (field !== 'exclusiveWeaponLevel' || weaponLevelSkippedCount.value < selectedCount.value),
+  ),
+);
 
 const isSubmitDisabled = computed(() => {
   if (selectedCount.value === 0 || isSubmitting.value) return true;
@@ -377,7 +401,7 @@ async function submitBulkModify() {
     if (!confirmed) return;
   }
 
-  const patch = buildPatchFromFields();
+  const patch = formPatch.value;
 
   isSubmitting.value = true;
 
@@ -810,6 +834,25 @@ async function submitBulkModify() {
                   <span class="grade-star-count">{{ gradeStarDisplay.starCount }}</span>
                 </span>
               </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="bulk-exclusive-weapon-level">
+                {{ $t('exclusiveWeaponLevel') }}
+              </label>
+              <div class="field-inputs">
+                <input
+                  id="bulk-exclusive-weapon-level"
+                  v-model="fieldValues.exclusiveWeaponLevel"
+                  type="number"
+                  min="1"
+                  :max="MAX_WEAPON_LEVEL"
+                  :placeholder="`1-${MAX_WEAPON_LEVEL}`"
+                />
+              </div>
+              <span v-if="weaponLevelSkippedCount > 0" class="field-label" role="status">
+                {{ $t('bulkModify.weaponLevelSkipped', { count: weaponLevelSkippedCount }) }}
+              </span>
             </div>
 
             <!-- Potential Level -->

@@ -1,4 +1,9 @@
+import { getExclusiveWeaponMaxLevel } from '@/lib/constants/gameConstants';
 import { FormRecord, db } from '@/lib/db/database';
+import {
+  getRecordedExclusiveWeaponLevel,
+  normalizeStudentForm,
+} from '@/lib/db/normalizeStudentForm';
 import { buildDefaultFormData } from '@/lib/services/studentFormService';
 import { StudentProps } from '@/types/student';
 import { getEquipmentSlotUnlockLevel } from '@/types/gear';
@@ -27,6 +32,7 @@ export interface BulkFormPatch {
   equipmentTierSlot3: number | null;
   equipmentTargetSlot3: number | null;
   gradeLevel: number | null;
+  exclusiveWeaponLevel: number | null;
   potentialLevel: number | null;
 }
 
@@ -145,6 +151,10 @@ function isNonDefaultPersistedForm(student: StudentProps, form: FormRecord | und
     return true;
   }
 
+  if (getRecordedExclusiveWeaponLevel(form) !== undefined) {
+    return true;
+  }
+
   const gradeInfo = form.gradeInfos;
   if (
     (gradeInfo?.owned ?? 0) !== 0 ||
@@ -194,7 +204,8 @@ export async function getBulkFilterData(
   const nonDefaultIds = new Set<number>();
   const formData: Record<number, FormRecord> = {};
 
-  forms.forEach((form) => {
+  forms.forEach((storedForm) => {
+    const form = normalizeStudentForm(storedForm);
     formData[form.studentId] = form;
     const student = studentMap.get(form.studentId);
     if (student && isNonDefaultPersistedForm(student, form)) {
@@ -321,6 +332,24 @@ function applyPatchToForm(
     };
   }
 
+  const weaponMaxLevel = getExclusiveWeaponMaxLevel(
+    next.gradeLevels?.current ?? student.StarGrade ?? 1,
+  );
+  const requestedWeaponLevel = patch.exclusiveWeaponLevel;
+  if (
+    requestedWeaponLevel != null &&
+    Number.isInteger(requestedWeaponLevel) &&
+    requestedWeaponLevel >= 1 &&
+    requestedWeaponLevel <= weaponMaxLevel
+  ) {
+    next.exclusiveWeaponLevels = { current: requestedWeaponLevel };
+  } else if (
+    patch.gradeLevel !== null &&
+    (next.exclusiveWeaponLevels?.current ?? 0) > weaponMaxLevel
+  ) {
+    delete next.exclusiveWeaponLevels;
+  }
+
   return next;
 }
 
@@ -383,31 +412,30 @@ export async function applyBulkStudentFormPatch(
   const studentsById = new Map<number, StudentProps>(
     students.map((student) => [student.Id, student]),
   );
-  const existingForms = await db.forms.bulkGet(uniqueIds);
-  const existingFormsById = new Map<number, FormRecord | undefined>(
-    uniqueIds.map((studentId, index) => [studentId, existingForms[index]]),
-  );
-
-  const updatedRows: FormRecord[] = [];
+  const existingFormsById = new Map<number, FormRecord>();
   const updatedMap: Record<number, FormRecord> = {};
 
-  uniqueIds.forEach((studentId, index) => {
-    const student = studentsById.get(studentId);
-    if (!student) return;
-
-    const base = existingForms[index] ?? buildDefaultFormData(student);
-    const next = applyPatchToForm(student, base, patch);
-    updatedRows.push(next);
-    updatedMap[studentId] = next;
-  });
-
-  if (updatedRows.length === 0) return {};
-
   await db.transaction('rw', db.forms, async () => {
+    const existingForms = await db.forms.bulkGet(uniqueIds);
+    const updatedRows: FormRecord[] = [];
+    uniqueIds.forEach((studentId, index) => {
+      const student = studentsById.get(studentId);
+      if (!student) return;
+
+      const existing = existingForms[index];
+      const base = normalizeStudentForm(existing ?? buildDefaultFormData(student));
+      if (existing) existingFormsById.set(studentId, base);
+      const next = applyPatchToForm(student, base, patch);
+      updatedRows.push(next);
+      updatedMap[studentId] = next;
+    });
+
     for (let i = 0; i < updatedRows.length; i += BULK_WRITE_CHUNK_SIZE) {
       await db.forms.bulkPut(updatedRows.slice(i, i + BULK_WRITE_CHUNK_SIZE));
     }
   });
+
+  const updatedRows = Object.values(updatedMap);
   await recordPlanHistoryEvent(
     'bulk',
     updatedRows.map((after) => ({

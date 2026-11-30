@@ -970,6 +970,7 @@ const en = {
     overwriteWarningPrefix: 'Warning: ',
     overwriteWarningSuffix:
       ' selected students already have non-default saved form data. Filled fields will replace those values.',
+    weaponLevelSkipped: 'Weapon level will be skipped for {count} selected students.',
     applying: 'Applying...',
     apply: 'Apply Bulk Update',
   },
@@ -2055,6 +2056,7 @@ const jp: TranslationTree = {
   // Bulk Modify Students modal
   bulkModify: {
     title: '生徒の一括変更',
+    weaponLevelSkipped: '選択した生徒のうち{count}人の固有武器レベルは更新されません。',
     studentSelection: '生徒選択',
     selected: '選択済み',
     filters: {
@@ -3176,6 +3178,7 @@ const kr: TranslationTree = {
   // Bulk Modify Students modal
   bulkModify: {
     title: '학생 일괄 변경',
+    weaponLevelSkipped: '선택한 학생 중 {count}명의 고유 무기 레벨은 변경되지 않습니다.',
     studentSelection: '학생 선택',
     selected: '선택됨',
     filters: {
