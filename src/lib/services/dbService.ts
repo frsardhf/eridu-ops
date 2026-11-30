@@ -379,7 +379,7 @@ export async function getAllItemsInventories(): Promise<Record<number, number>> 
 export async function saveItemsInventories(inventories: ItemsInventoryRecord[]): Promise<boolean> {
   return withQuotaRetry(
     async () => {
-      await db.items_inventory.bulkPut(inventories);
+      await db.transaction('rw', db.items_inventory, () => db.items_inventory.bulkPut(inventories));
       return true;
     },
     'Error saving items inventories',
@@ -416,7 +416,9 @@ export async function saveEquipmentInventories(
 ): Promise<boolean> {
   return withQuotaRetry(
     async () => {
-      await db.equipment_inventory.bulkPut(inventories);
+      await db.transaction('rw', db.equipment_inventory, () =>
+        db.equipment_inventory.bulkPut(inventories),
+      );
       return true;
     },
     'Error saving equipment inventories',

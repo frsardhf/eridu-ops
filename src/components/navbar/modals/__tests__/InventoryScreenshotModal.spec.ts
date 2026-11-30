@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import InventoryScreenshotModal from '../InventoryScreenshotModal.vue';
-import { saveEquipmentInventory } from '@/lib/services/studentPersistenceService';
+import {
+  saveEquipmentInventory,
+  saveItemsInventory,
+} from '@/lib/services/studentPersistenceService';
 
 const inventory = vi.hoisted(() => ({
   equipment: {
@@ -26,8 +29,6 @@ vi.mock('@/lib/services/studentPersistenceService', () => ({
 vi.mock('@/lib/stores/resourceCacheStore', () => ({
   getAllItemsFromCache: () => ({}),
   getAllEquipmentFromCache: () => inventory.equipment,
-  updateItemInCache: vi.fn(),
-  updateEquipmentInCache: vi.fn(),
   getResourceDataByIdSync: () => null,
   getEquipmentDataByIdSync: (id: number) => (id === 1000 ? inventory.equipment[1000] : null),
 }));
@@ -127,6 +128,36 @@ describe('T1 equipment inventory', () => {
     expect(saveEquipmentInventory).toHaveBeenCalledOnce();
     expect(saveEquipmentInventory).toHaveBeenCalledWith({ 1000: 7 });
   });
+});
+
+it('writes the reviewed item IDs and retries save failures', async () => {
+  const save = vi.mocked(saveItemsInventory);
+  save.mockClear().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  fetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      results: [
+        { itemId: '11', rarity: 'N', quantity: 0, confidence: 1, row: 0, col: 0 },
+        { itemId: '12', rarity: 'N', quantity: 9, confidence: 1, row: 0, col: 1 },
+      ],
+    }),
+  });
+  await scan();
+  const removeButtons = root.querySelectorAll<HTMLButtonElement>('.card-remove-btn');
+  expect(removeButtons).toHaveLength(2);
+  removeButtons[1].click();
+  await settle();
+
+  control<HTMLButtonElement>('.apply-btn').click();
+  await settle();
+  expect(save).toHaveBeenNthCalledWith(1, { 11: 0 });
+  expect(control('.review-save-error').textContent).toContain('saveChangesFailed');
+  expect(control<HTMLButtonElement>('.apply-btn').disabled).toBe(false);
+
+  control<HTMLButtonElement>('.apply-btn').click();
+  await settle();
+  expect(save).toHaveBeenNthCalledWith(2, { 11: 0 });
+  expect(root.querySelector('.file-input')).not.toBeNull();
 });
 
 afterEach(() => {

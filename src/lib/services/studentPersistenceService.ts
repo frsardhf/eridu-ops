@@ -1,24 +1,25 @@
 // studentPersistenceService.ts - IndexedDB persistence facade for form data and
 // inventories. Thin wrappers over dbService that add id coercion, inventory
-// merging, synthetic entities, and ref hydration. (Moved from utils/studentStorage.)
+// cache updates and ref hydration. (Moved from utils/studentStorage.)
 
 import {
   getFormData as dbGetFormData,
   saveFormData as dbSaveFormData,
-  getAllItemsInventories,
-  getAllEquipmentInventories,
   saveItemsInventories,
   saveEquipmentInventories,
-  getAllItemsAsRecord,
-  getAllEquipmentAsRecord,
 } from './dbService';
-import type { ItemsInventoryRecord, EquipmentInventoryRecord, FormRecord } from '../db/database';
+import type { ItemsInventoryRecord, FormRecord } from '../db/database';
 import type { PlanHistorySource } from '../db/database';
 import { normalizeStudentForm } from '../db/normalizeStudentForm';
 import type { CachedResource } from '../../types/resource';
 import { toNumericId } from '../utils/idCoercion';
-import { SYNTHETIC_ENTITIES } from '../constants/syntheticEntities';
 import { recordPlanHistoryEvent } from './planHistoryService';
+import {
+  getEquipmentDataByIdSync,
+  getResourceDataByIdSync,
+  updateEquipmentInCache,
+  updateItemInCache,
+} from '../stores/resourceCacheStore';
 
 /** Saves a student's form data to IndexedDB (id coerced to numeric). */
 export async function saveFormData(
@@ -40,67 +41,6 @@ export async function saveFormData(
     return saved;
   } catch (error) {
     console.error('Error saving form data to IndexedDB:', error);
-    return null;
-  }
-}
-
-/** Merges item records with inventory quantities, adding QuantityOwned to each. */
-function mergeWithInventory<T extends object>(
-  items: Record<number, T>,
-  inventories: Record<number, number>,
-): Record<string, T & { QuantityOwned: number }> {
-  const result: Record<string, T & { QuantityOwned: number }> = {};
-  for (const [id, item] of Object.entries(items)) {
-    result[id] = {
-      ...item,
-      QuantityOwned: inventories[Number(id)] || 0,
-    };
-  }
-  return result;
-}
-
-/**
- * Retrieves items data with inventory from IndexedDB.
- * Synthetic entities (e.g. Credits) are unioned in at read time: they don't
- * live in SchaleDB so we keep their metadata out of the items master table.
- */
-export async function getItems(): Promise<Record<string, CachedResource> | null> {
-  try {
-    const [items, inventories] = await Promise.all([
-      getAllItemsAsRecord(),
-      getAllItemsInventories(),
-    ]);
-
-    const merged = mergeWithInventory(items, inventories) as Record<string, CachedResource>;
-
-    for (const entity of Object.values(SYNTHETIC_ENTITIES)) {
-      const idStr = String(entity.Id);
-      if (!merged[idStr]) {
-        merged[idStr] = {
-          ...entity,
-          QuantityOwned: inventories[entity.Id] ?? 0,
-        };
-      }
-    }
-
-    return merged;
-  } catch (error) {
-    console.error('Error retrieving items from IndexedDB:', error);
-    return null;
-  }
-}
-
-/** Retrieves equipment data with inventory (QuantityOwned) from IndexedDB. */
-export async function getEquipment(): Promise<Record<string, CachedResource> | null> {
-  try {
-    const [equipment, inventories] = await Promise.all([
-      getAllEquipmentAsRecord(),
-      getAllEquipmentInventories(),
-    ]);
-
-    return mergeWithInventory(equipment, inventories);
-  } catch (error) {
-    console.error('Error retrieving equipment from IndexedDB:', error);
     return null;
   }
 }
@@ -202,42 +142,46 @@ export async function loadFormDataToRefs(
   }
 }
 
-/**
- * Saves items inventory to IndexedDB. Accepts either a plain id->quantity map
- * or a full item record map with QuantityOwned.
- */
-export async function saveItemsInventory(
-  data: Record<string, number> | Record<string, { QuantityOwned?: number }>,
+type InventoryPatch = Record<string, number> | Record<string, { QuantityOwned?: number }>;
+
+async function saveInventoryPatch(
+  data: InventoryPatch,
+  save: (rows: ItemsInventoryRecord[]) => Promise<boolean>,
+  getCached: (id: number) => CachedResource | null,
+  updateCache: (id: number, resource: CachedResource) => void,
 ): Promise<boolean> {
   try {
-    const inventories: ItemsInventoryRecord[] = Object.entries(data).map(([id, value]) => ({
+    const rows: ItemsInventoryRecord[] = Object.entries(data).map(([id, value]) => ({
       Id: Number(id),
       QuantityOwned: (typeof value === 'number' ? value : value?.QuantityOwned) || 0,
     }));
 
-    return await saveItemsInventories(inventories);
+    if (!rows.length) return true;
+    if (!(await save(rows))) return false;
+
+    for (const { Id, QuantityOwned } of rows) {
+      const resource = getCached(Id);
+      if (resource) updateCache(Id, { ...resource, QuantityOwned });
+    }
+
+    return true;
   } catch (error) {
-    console.error('Error saving items inventory to IndexedDB:', error);
+    console.error('Error saving inventory to IndexedDB:', error);
     return false;
   }
 }
 
-/**
- * Saves equipment inventory to IndexedDB. Accepts either a plain id->quantity
- * map or a full equipment record map with QuantityOwned.
- */
-export async function saveEquipmentInventory(
-  data: Record<string, number> | Record<string, { QuantityOwned?: number }>,
-): Promise<boolean> {
-  try {
-    const inventories: EquipmentInventoryRecord[] = Object.entries(data).map(([id, value]) => ({
-      Id: Number(id),
-      QuantityOwned: (typeof value === 'number' ? value : value?.QuantityOwned) || 0,
-    }));
+/** Saves the changed items and updates their cached quantities on success. */
+export function saveItemsInventory(data: InventoryPatch): Promise<boolean> {
+  return saveInventoryPatch(data, saveItemsInventories, getResourceDataByIdSync, updateItemInCache);
+}
 
-    return await saveEquipmentInventories(inventories);
-  } catch (error) {
-    console.error('Error saving equipment inventory to IndexedDB:', error);
-    return false;
-  }
+/** Saves the changed equipment and updates their cached quantities on success. */
+export function saveEquipmentInventory(data: InventoryPatch): Promise<boolean> {
+  return saveInventoryPatch(
+    data,
+    saveEquipmentInventories,
+    getEquipmentDataByIdSync,
+    updateEquipmentInCache,
+  );
 }

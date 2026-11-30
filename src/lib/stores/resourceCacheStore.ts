@@ -1,6 +1,12 @@
 import { ref } from 'vue';
-import { getItems, getEquipment } from '../services/studentPersistenceService';
-import type { CachedResource } from '../../types/resource';
+import { SYNTHETIC_ENTITIES } from '../constants/syntheticEntities';
+import {
+  getAllEquipmentAsRecord,
+  getAllEquipmentInventories,
+  getAllItemsAsRecord,
+  getAllItemsInventories,
+} from '../services/dbService';
+import type { CachedResource, ResourceProps } from '../../types/resource';
 
 /**
  * Resource Cache Store - In-memory cache for IndexedDB data
@@ -18,43 +24,43 @@ const equipmentCache = ref<Record<number, CachedResource>>({});
 const isItemsLoaded = ref(false);
 const isEquipmentLoaded = ref(false);
 
-/**
- * Initialize items cache from IndexedDB
- * Should be called once at app startup
- */
+function mergeWithInventory(
+  catalog: Record<number, ResourceProps>,
+  inventory: Record<number, number>,
+): Record<number, CachedResource> {
+  const resources: Record<number, CachedResource> = {};
+  for (const [id, resource] of Object.entries(catalog)) {
+    const numericId = Number(id);
+    resources[numericId] = { ...resource, QuantityOwned: inventory[numericId] || 0 };
+  }
+  return resources;
+}
+
 async function initializeItemsCache() {
   try {
-    const items = await getItems();
-    if (items) {
-      // Convert string keys to numbers for type safety
-      const typedItems: Record<number, CachedResource> = {};
-      for (const [id, item] of Object.entries(items)) {
-        typedItems[Number(id)] = item as CachedResource;
-      }
-      itemsCache.value = typedItems;
-      isItemsLoaded.value = true;
+    const [items, inventory] = await Promise.all([getAllItemsAsRecord(), getAllItemsInventories()]);
+    const resources = mergeWithInventory(items, inventory);
+
+    // Synthetic entities live outside the items catalog but have inventory quantities.
+    for (const entity of Object.values(SYNTHETIC_ENTITIES)) {
+      resources[entity.Id] ??= { ...entity, QuantityOwned: inventory[entity.Id] ?? 0 };
     }
+
+    itemsCache.value = resources;
+    isItemsLoaded.value = true;
   } catch (error) {
     console.error('Failed to initialize items cache:', error);
   }
 }
 
-/**
- * Initialize equipment cache from IndexedDB
- * Should be called once at app startup
- */
 async function initializeEquipmentCache() {
   try {
-    const equipment = await getEquipment();
-    if (equipment) {
-      // Convert string keys to numbers for type safety
-      const typedEquipment: Record<number, CachedResource> = {};
-      for (const [id, eq] of Object.entries(equipment)) {
-        typedEquipment[Number(id)] = eq as CachedResource;
-      }
-      equipmentCache.value = typedEquipment;
-      isEquipmentLoaded.value = true;
-    }
+    const [equipment, inventory] = await Promise.all([
+      getAllEquipmentAsRecord(),
+      getAllEquipmentInventories(),
+    ]);
+    equipmentCache.value = mergeWithInventory(equipment, inventory);
+    isEquipmentLoaded.value = true;
   } catch (error) {
     console.error('Failed to initialize equipment cache:', error);
   }

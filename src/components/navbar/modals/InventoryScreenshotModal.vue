@@ -8,9 +8,7 @@ import {
 } from '@/lib/services/studentPersistenceService';
 import {
   getAllItemsFromCache,
-  updateItemInCache,
   getAllEquipmentFromCache,
-  updateEquipmentInCache,
   getResourceDataByIdSync,
   getEquipmentDataByIdSync,
 } from '@/lib/stores/resourceCacheStore';
@@ -407,44 +405,16 @@ async function applyResults() {
 
   const appliedCount = Object.keys(quantityMap).length;
 
-  if (inventoryType.value === 'items') {
-    const saved = await saveItemsInventory(quantityMap);
-    if (!saved) {
-      errorMessage.value = $t('saveChangesFailed');
-      isApplying.value = false;
-      track({ name: 'workflow_failed', feature: 'inventory_scanner', action: 'applied' });
-      return;
-    }
-    const cache = getAllItemsFromCache();
-    for (const [id, item] of Object.entries(cache)) {
-      if (quantityMap[id] !== undefined) {
-        updateItemInCache(Number(id), {
-          ...item,
-          QuantityOwned: quantityMap[id],
-        } as CachedResource);
-      }
-    }
-  } else {
-    const saved = await saveEquipmentInventory(quantityMap);
-    if (!saved) {
-      errorMessage.value = $t('saveChangesFailed');
-      isApplying.value = false;
-      track({ name: 'workflow_failed', feature: 'inventory_scanner', action: 'applied' });
-      return;
-    }
-    const cache = getAllEquipmentFromCache();
-    for (const [id, item] of Object.entries(cache)) {
-      if (quantityMap[id] !== undefined) {
-        updateEquipmentInCache(Number(id), {
-          ...item,
-          QuantityOwned: quantityMap[id],
-        } as CachedResource);
-      }
-    }
+  const saved =
+    inventoryType.value === 'items'
+      ? await saveItemsInventory(quantityMap)
+      : await saveEquipmentInventory(quantityMap);
+  if (!saved) {
+    errorMessage.value = $t('saveChangesFailed');
+    isApplying.value = false;
+    track({ name: 'workflow_failed', feature: 'inventory_scanner', action: 'applied' });
+    return;
   }
-
-  // No global reinit here: the per-id cache updates above are the full effect
-  // of an inventory edit, so dependents react without reloading the world.
 
   // Reset to upload step instead of closing: user can scan more screenshots.
   // Inventory type is preserved so a 10-page items scan doesn't re-prompt the
