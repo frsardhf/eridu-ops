@@ -2,13 +2,13 @@
 import { computed, onMounted, ref, type Ref, watch } from 'vue';
 import {
   useBulkStudentModify,
-  classifyStudentAvailability,
   getBulkFilterData,
   type BulkFormPatch,
-  type AvailabilityFilter,
 } from '@/lib/hooks/useBulkStudentModify';
 import type { FormRecord } from '@/lib/hooks/useBulkStudentModify';
 import { $t } from '@/locales';
+import { AVAILABILITY_OPTIONS } from '@/composables/useFilterLabels';
+import { getStudentAvailability } from '@/lib/utils/studentAvailabilityUtils';
 import { StudentProps } from '@/types/student';
 import { getStudentIconUrl } from '@/lib/utils/iconUtils';
 import { studentMatchesQuery } from '@/lib/utils/sortUtils';
@@ -71,7 +71,7 @@ const { track } = useAnalytics();
 const isSubmitting = ref(false);
 const selectedStudentIds = ref<number[]>([]);
 const selectedStarFilters = ref<number[]>([]);
-const selectedAvailabilityFilters = ref<AvailabilityFilter[]>([]);
+const selectedAvailabilityFilters = ref<number[]>([]);
 const selectAllInput = ref<HTMLInputElement | null>(null);
 const nonDefaultPersistedIds = ref<Set<number>>(new Set());
 const allFormData = ref<Record<number, FormRecord>>({});
@@ -121,7 +121,7 @@ const filteredStudents = computed<StudentProps[]>(() => {
   return props.students.filter((student) => {
     if (query && !studentMatchesQuery(student, query)) return false;
 
-    const availability = classifyStudentAvailability(student);
+    const availability = getStudentAvailability(student);
     const matchStar =
       selectedStarFilters.value.length === 0 ||
       selectedStarFilters.value.includes(student.StarGrade);
@@ -187,25 +187,29 @@ function buildPatchFromFields(): BulkFormPatch {
   return {
     bondLevel: parseOptionalInt(fv.bond, MIN_BOND_LEVEL, MAX_BOND_LEVEL),
     characterLevel: parseOptionalInt(fv.characterLevel, 1, MAX_LEVEL),
-    characterLevelTarget: targets ? parseOptionalInt(fv.characterLevelTarget, 1, MAX_LEVEL) : null,
+    characterLevelTarget: targets
+      ? parseOptionalInt(fv.characterLevelTarget, 1, MAX_LEVEL)
+      : undefined,
     skillEx: parseOptionalInt(fv.skillEx, 1, MAX_EX_SKILL_LEVEL),
-    skillExTarget: targets ? parseOptionalInt(fv.skillExTarget, 1, MAX_EX_SKILL_LEVEL) : null,
+    skillExTarget: targets ? parseOptionalInt(fv.skillExTarget, 1, MAX_EX_SKILL_LEVEL) : undefined,
     skillPublic: parseOptionalInt(fv.skillPublic, 1, MAX_SKILL_LEVEL),
-    skillPublicTarget: targets ? parseOptionalInt(fv.skillPublicTarget, 1, MAX_SKILL_LEVEL) : null,
+    skillPublicTarget: targets
+      ? parseOptionalInt(fv.skillPublicTarget, 1, MAX_SKILL_LEVEL)
+      : undefined,
     skillPassive: parseOptionalInt(fv.skillPassive, 1, MAX_SKILL_LEVEL),
     skillPassiveTarget: targets
       ? parseOptionalInt(fv.skillPassiveTarget, 1, MAX_SKILL_LEVEL)
-      : null,
+      : undefined,
     skillExtraPassive: parseOptionalInt(fv.skillExtraPassive, 1, MAX_SKILL_LEVEL),
     skillExtraPassiveTarget: targets
       ? parseOptionalInt(fv.skillExtraPassiveTarget, 1, MAX_SKILL_LEVEL)
-      : null,
+      : undefined,
     equipmentTierSlot1: parseOptionalInt(fv.equipmentTierSlot1, 0, 10),
-    equipmentTargetSlot1: targets ? parseOptionalInt(fv.equipmentTargetSlot1, 0, 10) : null,
+    equipmentTargetSlot1: targets ? parseOptionalInt(fv.equipmentTargetSlot1, 0, 10) : undefined,
     equipmentTierSlot2: parseOptionalInt(fv.equipmentTierSlot2, 0, 10),
-    equipmentTargetSlot2: targets ? parseOptionalInt(fv.equipmentTargetSlot2, 0, 10) : null,
+    equipmentTargetSlot2: targets ? parseOptionalInt(fv.equipmentTargetSlot2, 0, 10) : undefined,
     equipmentTierSlot3: parseOptionalInt(fv.equipmentTierSlot3, 0, 10),
-    equipmentTargetSlot3: targets ? parseOptionalInt(fv.equipmentTargetSlot3, 0, 10) : null,
+    equipmentTargetSlot3: targets ? parseOptionalInt(fv.equipmentTargetSlot3, 0, 10) : undefined,
     gradeLevel: parseOptionalInt(fv.gradeLevel, 1, MAX_GRADE),
     exclusiveWeaponLevel:
       Number.isInteger(weaponLevel) && weaponLevel >= 1 && weaponLevel <= MAX_WEAPON_LEVEL
@@ -230,7 +234,7 @@ const weaponLevelSkippedCount = computed(() => {
 const hasAnyPatchValue = computed(() =>
   Object.entries(formPatch.value).some(
     ([field, value]) =>
-      value !== null &&
+      value != null &&
       (field !== 'exclusiveWeaponLevel' || weaponLevelSkippedCount.value < selectedCount.value),
   ),
 );
@@ -290,20 +294,6 @@ function parseOptionalInt(value: string | number, min: number, max: number): num
   return Math.max(min, Math.min(max, floored));
 }
 
-function getAvailabilityLabel(filter: AvailabilityFilter): string {
-  switch (filter) {
-    case 'fest':
-      return $t('bulkModify.availability.fest');
-    case 'unique':
-      return $t('bulkModify.availability.unique');
-    case 'event':
-      return $t('bulkModify.availability.event');
-    case 'regular':
-    default:
-      return $t('bulkModify.availability.regular');
-  }
-}
-
 // --- Selection ---
 function toggleStudentSelection(studentId: number) {
   const selected = selectedIdSet.value;
@@ -339,7 +329,7 @@ function toggleStarFilter(star: number) {
   toggleArrayItem(selectedStarFilters, star);
 }
 
-function toggleAvailabilityFilter(filter: AvailabilityFilter) {
+function toggleAvailabilityFilter(filter: number) {
   toggleArrayItem(selectedAvailabilityFilters, filter);
 }
 
@@ -468,16 +458,15 @@ async function submitBulkModify() {
               <span class="filter-label">{{ $t('bulkModify.filters.availability') }}</span>
               <div class="filter-pills-wrap">
                 <button
-                  v-for="filter in ['fest', 'unique', 'regular', 'event']"
-                  :key="`limited-${filter}`"
+                  v-for="option in AVAILABILITY_OPTIONS"
+                  :key="option.value"
                   type="button"
                   class="filter-pill"
-                  :class="{
-                    active: selectedAvailabilityFilters.includes(filter as AvailabilityFilter),
-                  }"
-                  @click="toggleAvailabilityFilter(filter as AvailabilityFilter)"
+                  :class="{ active: selectedAvailabilityFilters.includes(option.value) }"
+                  :aria-pressed="selectedAvailabilityFilters.includes(option.value)"
+                  @click="toggleAvailabilityFilter(option.value)"
                 >
-                  {{ getAvailabilityLabel(filter as AvailabilityFilter) }}
+                  {{ $t(option.key) }}
                 </button>
               </div>
             </div>

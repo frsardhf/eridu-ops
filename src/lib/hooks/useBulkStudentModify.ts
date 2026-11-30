@@ -1,10 +1,8 @@
 import {
   applyBulkStudentFormPatch,
   bulkSetStudentOwnership,
-  classifyStudentAvailability,
   getBulkFilterData,
   type BulkFormPatch,
-  type AvailabilityFilter,
 } from '../services/bulkStudentFormService';
 import { batchSetStudentData } from '../stores/studentStore';
 import { preloadAllStudentsData } from '../utils/materialUtils';
@@ -12,8 +10,8 @@ import type { FormRecord } from '../db/database';
 import type { StudentProps } from '@/types/student';
 
 // Re-export types and pure utilities so BulkModifyStudentsModal only imports from hooks
-export { classifyStudentAvailability, getBulkFilterData };
-export type { BulkFormPatch, AvailabilityFilter };
+export { getBulkFilterData };
+export type { BulkFormPatch };
 export type { FormRecord } from '../db/database';
 
 /**

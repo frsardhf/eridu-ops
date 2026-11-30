@@ -20,6 +20,10 @@ export function isScanUpgradeReady(
     : availability?.fourthGear === 'available' && !currentFourthGearTier;
 }
 
+export function getStudentAvailability(student: Pick<StudentProps, 'IsLimited'>): number {
+  return student.IsLimited?.[0] ?? 0;
+}
+
 /** Missing release metadata does not establish that a student is unavailable. */
 export function isUpcomingOnServer(
   student: Pick<StudentProps, 'IsReleased'>,

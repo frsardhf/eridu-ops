@@ -78,30 +78,96 @@ describe('bulk form status', () => {
   });
 });
 
-describe('bulk current exclusive weapon level', () => {
-  const emptyPatch: BulkFormPatch = {
-    bondLevel: null,
-    characterLevel: null,
-    characterLevelTarget: null,
-    skillEx: null,
-    skillExTarget: null,
-    skillPublic: null,
-    skillPublicTarget: null,
-    skillPassive: null,
-    skillPassiveTarget: null,
-    skillExtraPassive: null,
-    skillExtraPassiveTarget: null,
-    equipmentTierSlot1: null,
-    equipmentTargetSlot1: null,
-    equipmentTierSlot2: null,
-    equipmentTargetSlot2: null,
-    equipmentTierSlot3: null,
-    equipmentTargetSlot3: null,
-    gradeLevel: null,
-    exclusiveWeaponLevel: null,
-    potentialLevel: null,
-  };
+const emptyPatch: BulkFormPatch = {
+  bondLevel: null,
+  characterLevel: null,
+  characterLevelTarget: null,
+  skillEx: null,
+  skillExTarget: null,
+  skillPublic: null,
+  skillPublicTarget: null,
+  skillPassive: null,
+  skillPassiveTarget: null,
+  skillExtraPassive: null,
+  skillExtraPassiveTarget: null,
+  equipmentTierSlot1: null,
+  equipmentTargetSlot1: null,
+  equipmentTierSlot2: null,
+  equipmentTargetSlot2: null,
+  equipmentTierSlot3: null,
+  equipmentTargetSlot3: null,
+  gradeLevel: null,
+  exclusiveWeaponLevel: null,
+  potentialLevel: null,
+};
 
+describe('bulk progression pairs', () => {
+  beforeEach(() => {
+    const form = buildDefaultFormData(student);
+    form.characterLevels = { current: 20, target: 25 };
+    form.skillLevels.Ex = { current: 2, target: 4 };
+    form.skillLevels.ExtraPassive = { current: 4, target: 6 };
+    form.equipmentLevels.Hat = { current: 1, target: 4 };
+    storage.forms = [form];
+  });
+
+  it('applies target-only updates while keeping saved character and skill levels', async () => {
+    const result = await applyBulkStudentFormPatch([student], [student.Id], {
+      ...emptyPatch,
+      characterLevelTarget: 40,
+      skillExTarget: 5,
+      skillExtraPassiveTarget: 7,
+      equipmentTargetSlot1: 6,
+    });
+    expect(result[student.Id].characterLevels).toEqual({ current: 20, target: 40 });
+    expect(result[student.Id].skillLevels?.Ex).toEqual({ current: 2, target: 5 });
+    expect(result[student.Id].skillLevels?.ExtraPassive).toEqual({ current: 4, target: 7 });
+    expect(result[student.Id].equipmentLevels?.Hat).toEqual({ current: 1, target: 6 });
+  });
+
+  it('floors an explicit target at the current value without reducing current', async () => {
+    const result = await applyBulkStudentFormPatch([student], [student.Id], {
+      ...emptyPatch,
+      characterLevelTarget: 15,
+      skillEx: 3,
+      skillExTarget: 1,
+    });
+    expect(result[student.Id].characterLevels).toEqual({ current: 20, target: 20 });
+    expect(result[student.Id].skillLevels?.Ex).toEqual({ current: 3, target: 3 });
+  });
+
+  it('keeps blank separate targets, including when the current equipment tier is explicitly zero', async () => {
+    const result = await applyBulkStudentFormPatch([student], [student.Id], {
+      ...emptyPatch,
+      characterLevel: 22,
+      skillEx: 3,
+      equipmentTierSlot1: 0,
+    });
+    expect(result[student.Id].characterLevels).toEqual({ current: 22, target: 25 });
+    expect(result[student.Id].skillLevels?.Ex).toEqual({ current: 3, target: 4 });
+    expect(result[student.Id].equipmentLevels?.Hat).toEqual({ current: 0, target: 4 });
+  });
+
+  it('updates both values together with separate targets off and leaves locked equipment alone', async () => {
+    const result = await applyBulkStudentFormPatch([student], [student.Id], {
+      ...emptyPatch,
+      characterLevel: 1,
+      characterLevelTarget: undefined,
+      skillEx: 3,
+      skillExTarget: undefined,
+      equipmentTierSlot1: 0,
+      equipmentTargetSlot1: undefined,
+      equipmentTierSlot2: 3,
+      equipmentTargetSlot2: undefined,
+    });
+    expect(result[student.Id].characterLevels).toEqual({ current: 1, target: 1 });
+    expect(result[student.Id].skillLevels?.Ex).toEqual({ current: 3, target: 3 });
+    expect(result[student.Id].equipmentLevels?.Hat).toEqual({ current: 0, target: 0 });
+    expect(result[student.Id].equipmentLevels?.Hairpin).toEqual({ current: 1, target: 1 });
+  });
+});
+
+describe('bulk current exclusive weapon level', () => {
   it('records an explicit Lv. 1 only on students with an equipped weapon', async () => {
     const lockedStudent = { ...student, Id: 2 };
     storage.forms = [

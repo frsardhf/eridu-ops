@@ -6,7 +6,11 @@ import { getRecordedExclusiveWeaponLevel } from '@/lib/db/normalizeStudentForm';
 import { getExclusiveWeaponMaxLevel } from '@/lib/constants/gameConstants';
 import type { GameServer } from '@/types/server';
 import type { SkillLevels, PotentialLevels } from '@/types/upgrade';
-import { isScanUpgradeReady, isUpcomingOnServer } from './studentAvailabilityUtils';
+import {
+  getStudentAvailability,
+  isScanUpgradeReady,
+  isUpcomingOnServer,
+} from './studentAvailabilityUtils';
 import { isFutureStudentPlan } from './studentPlanningUtils';
 
 export interface StudentSplit {
@@ -145,7 +149,7 @@ function applyStudentFilters(students: StudentProps[], filters: StudentFilters):
     if (filters.equipment.length && !filters.equipment.every((e) => student.Equipment?.includes(e)))
       return false;
     if (filters.availability.length) {
-      const avail = student.IsLimited?.[0] ?? 0;
+      const avail = getStudentAvailability(student);
       if (!filters.availability.includes(avail)) return false;
     }
     return true;

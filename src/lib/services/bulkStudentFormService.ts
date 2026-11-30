@@ -1,4 +1,9 @@
-import { getExclusiveWeaponMaxLevel } from '@/lib/constants/gameConstants';
+import {
+  getExclusiveWeaponMaxLevel,
+  MAX_EX_SKILL_LEVEL,
+  MAX_LEVEL,
+  MAX_SKILL_LEVEL,
+} from '@/lib/constants/gameConstants';
 import { FormRecord, db } from '@/lib/db/database';
 import {
   getRecordedExclusiveWeaponLevel,
@@ -7,30 +12,32 @@ import {
 import { buildDefaultFormData } from '@/lib/services/studentFormService';
 import { StudentProps } from '@/types/student';
 import { getEquipmentSlotUnlockLevel } from '@/types/gear';
-import { DEFAULT_SKILL_LEVELS, DEFAULT_POTENTIAL_LEVELS } from '@/types/upgrade';
+import { clampLevelPair } from '@/lib/utils/upgradeUtils';
+import { DEFAULT_SKILL_LEVELS, DEFAULT_POTENTIAL_LEVELS, type SkillType } from '@/types/upgrade';
 import { DEFAULT_BOND_DETAIL } from '@/types/gift';
 import { recordPlanHistoryEvent } from './planHistoryService';
 
-export type AvailabilityFilter = 'fest' | 'unique' | 'regular' | 'event';
+/* Undefined target fields follow the entered current value. Null leaves the saved target in place. */
+type BulkTarget = number | null | undefined;
 
 export interface BulkFormPatch {
   bondLevel: number | null;
   characterLevel: number | null;
-  characterLevelTarget: number | null;
+  characterLevelTarget: BulkTarget;
   skillEx: number | null;
-  skillExTarget: number | null;
+  skillExTarget: BulkTarget;
   skillPublic: number | null;
-  skillPublicTarget: number | null;
+  skillPublicTarget: BulkTarget;
   skillPassive: number | null;
-  skillPassiveTarget: number | null;
+  skillPassiveTarget: BulkTarget;
   skillExtraPassive: number | null;
-  skillExtraPassiveTarget: number | null;
+  skillExtraPassiveTarget: BulkTarget;
   equipmentTierSlot1: number | null;
-  equipmentTargetSlot1: number | null;
+  equipmentTargetSlot1: BulkTarget;
   equipmentTierSlot2: number | null;
-  equipmentTargetSlot2: number | null;
+  equipmentTargetSlot2: BulkTarget;
   equipmentTierSlot3: number | null;
-  equipmentTargetSlot3: number | null;
+  equipmentTargetSlot3: BulkTarget;
   gradeLevel: number | null;
   exclusiveWeaponLevel: number | null;
   potentialLevel: number | null;
@@ -51,23 +58,6 @@ function isDifferentPair(
   const current = value?.current ?? expectedCurrent;
   const target = value?.target ?? expectedTarget;
   return current !== expectedCurrent || target !== expectedTarget;
-}
-
-export function classifyStudentAvailability(student: StudentProps): AvailabilityFilter {
-  const flags = Array.isArray(student.IsLimited) ? student.IsLimited : [];
-  const value = Number(flags[0] ?? 0);
-
-  switch (value) {
-    case 3:
-      return 'fest';
-    case 1:
-      return 'unique';
-    case 2:
-      return 'event';
-    case 0:
-    default:
-      return 'regular';
-  }
 }
 
 function isNonDefaultPersistedForm(student: StudentProps, form: FormRecord | undefined): boolean {
@@ -216,6 +206,22 @@ export async function getBulkFilterData(
   return { nonDefaultIds, formData };
 }
 
+function updateProgressionPair(
+  previous: { current?: number; target?: number } | undefined,
+  current: number | null,
+  target: BulkTarget,
+  min: number,
+  max: number,
+) {
+  if (current === null && target == null) return null;
+
+  const nextCurrent = current ?? previous?.current ?? min;
+  const nextTarget =
+    target === undefined ? nextCurrent : (target ?? previous?.target ?? nextCurrent);
+  // Use the current-side rule so a target-only edit never pulls a saved current value down.
+  return clampLevelPair(nextCurrent, nextTarget, min, max, false);
+}
+
 function applyPatchToForm(
   student: StudentProps,
   base: FormRecord,
@@ -262,10 +268,14 @@ function applyPatchToForm(
     };
   }
 
-  if (patch.characterLevel !== null) {
-    const target = patch.characterLevelTarget ?? patch.characterLevel;
-    next.characterLevels = { current: patch.characterLevel, target };
-  }
+  const characterLevels = updateProgressionPair(
+    next.characterLevels,
+    patch.characterLevel,
+    patch.characterLevelTarget,
+    1,
+    MAX_LEVEL,
+  );
+  if (characterLevels) next.characterLevels = characterLevels;
 
   const skillLevels = next.skillLevels ?? {
     Ex: { ...DEFAULT_SKILL_LEVELS.Ex },
@@ -274,21 +284,16 @@ function applyPatchToForm(
     ExtraPassive: { ...DEFAULT_SKILL_LEVELS.ExtraPassive },
   };
 
-  if (patch.skillEx !== null) {
-    const target = patch.skillExTarget ?? patch.skillEx;
-    skillLevels.Ex = { current: patch.skillEx, target };
-  }
-  if (patch.skillPublic !== null) {
-    const target = patch.skillPublicTarget ?? patch.skillPublic;
-    skillLevels.Public = { current: patch.skillPublic, target };
-  }
-  if (patch.skillPassive !== null) {
-    const target = patch.skillPassiveTarget ?? patch.skillPassive;
-    skillLevels.Passive = { current: patch.skillPassive, target };
-  }
-  if (patch.skillExtraPassive !== null) {
-    const target = patch.skillExtraPassiveTarget ?? patch.skillExtraPassive;
-    skillLevels.ExtraPassive = { current: patch.skillExtraPassive, target };
+  const skillPatches: Array<[SkillType, number | null, BulkTarget]> = [
+    ['Ex', patch.skillEx, patch.skillExTarget],
+    ['Public', patch.skillPublic, patch.skillPublicTarget],
+    ['Passive', patch.skillPassive, patch.skillPassiveTarget],
+    ['ExtraPassive', patch.skillExtraPassive, patch.skillExtraPassiveTarget],
+  ];
+  for (const [type, current, target] of skillPatches) {
+    const max = type === 'Ex' ? MAX_EX_SKILL_LEVEL : MAX_SKILL_LEVEL;
+    const levels = updateProgressionPair(skillLevels[type], current, target, 1, max);
+    if (levels) skillLevels[type] = levels;
   }
   next.skillLevels = skillLevels;
 
@@ -310,18 +315,19 @@ function applyPatchToForm(
   const equipmentLevels = next.equipmentLevels ?? {};
   slotPatches.forEach((slot, index) => {
     const type = equipmentTypes[index];
-    if (!type || (slot.current === null && slot.target === null)) return;
+    if (!type) return;
     const previous = equipmentLevels[type];
-    const locked = (next.characterLevels?.current ?? 1) < getEquipmentSlotUnlockLevel(index);
     const previousCurrent = previous?.current ?? 1;
+    const locked = (next.characterLevels?.current ?? 1) < getEquipmentSlotUnlockLevel(index);
     const requestedCurrent = locked && (slot.current ?? 0) > previousCurrent ? null : slot.current;
-    if (requestedCurrent === null && slot.target === null) return;
-    const current = requestedCurrent ?? previousCurrent;
-    const target = Math.max(
-      current,
-      slot.target ?? requestedCurrent ?? previous?.target ?? current,
+    const levels = updateProgressionPair(
+      { current: previousCurrent, target: previous?.target },
+      requestedCurrent,
+      slot.target,
+      0,
+      10,
     );
-    equipmentLevels[type] = { current, target };
+    if (levels) equipmentLevels[type] = levels;
   });
   next.equipmentLevels = equipmentLevels;
 
