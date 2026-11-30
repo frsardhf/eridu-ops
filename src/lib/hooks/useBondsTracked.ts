@@ -3,7 +3,7 @@
  *
  * Wraps the `bondsTrackedStudents` AppSetting (localStorage). On first read,
  * if the setting is undefined, auto-seeds from existing gift activity:
- *   1. Students with non-zero giftFormData or boxFormData entries (allocated)
+ *   1. Students with non-zero named gift or box quantities (allocated)
  *   2. Students whose planned materials (gear or skill/level) include any
  *      Category === 'Favor' item (planned demand)
  *
@@ -39,7 +39,11 @@ function computeAutoSeed(): number[] {
   Object.entries(studentDataStore.value).forEach(([id, form]) => {
     if (!form) return;
     if (form.isOwned === false) return;
-    if (hasNonZeroEntries(form.giftFormData) || hasNonZeroEntries(form.boxFormData)) {
+    if (
+      hasNonZeroEntries(form.giftFormData) ||
+      hasNonZeroEntries(form.boxFormData) ||
+      hasNonZeroEntries(form.nonFavorGiftsMap)
+    ) {
       seed.add(getPrimaryStudentId(Number(id)));
     }
   });

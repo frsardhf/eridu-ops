@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import type { StudentProps } from '@/types/student';
 import type { FormRecord } from '@/lib/db/database';
-import { updateEquipmentInCache } from '@/lib/stores/resourceCacheStore';
+import {
+  getAllItemsFromCache,
+  updateEquipmentInCache,
+  updateItemInCache,
+} from '@/lib/stores/resourceCacheStore';
+import { studentDataStore } from '@/lib/stores/studentStore';
+import { getAllGearsData, updateGearsData } from '@/lib/stores/gearsStore';
+import { SELECTOR_BOX_ID, SR_GIFT_MATERIAL_ID, type CachedResource } from '@/types/resource';
 import { useStudentForm } from '../useStudentForm';
 import { buildDefaultFormData } from '@/lib/services/studentFormService';
 import { DEFAULT_SKILL_LEVELS, DEFAULT_POTENTIAL_LEVELS } from '@/types/upgrade';
@@ -283,5 +290,111 @@ describe('student form hydration when navigating students', () => {
     });
     await nextTick();
     expect(storage.get).toHaveBeenCalledWith(secondStudent.Id);
+  });
+});
+
+describe('bond gift reservations', () => {
+  const namedGift = 5501;
+  const convertedGift = 5502;
+
+  function gift(id: number, quantity = 0): CachedResource {
+    return {
+      Id: id,
+      Name: `Gift ${id}`,
+      Category: 'Favor',
+      Quality: 1,
+      Rarity: 'SR',
+      Icon: '',
+      Tags: [],
+      QuantityOwned: quantity,
+    };
+  }
+
+  function loadLegacyPlan() {
+    storage.get.mockResolvedValue({
+      studentId: firstStudent.Id,
+      boxFormData: {
+        [SR_GIFT_MATERIAL_ID]: 5,
+        [SELECTOR_BOX_ID]: 1,
+        [convertedGift]: 2,
+      },
+      nonFavorGiftsMap: { [namedGift]: 2 },
+    });
+    const { selected, form } = mountForm();
+    selected.value = {
+      ...firstStudent,
+      Boxes: [
+        { gift: gift(SR_GIFT_MATERIAL_ID), exp: 20, grade: 1 },
+        { gift: gift(SELECTOR_BOX_ID), exp: 100, grade: 1 },
+      ],
+    };
+    return form;
+  }
+
+  beforeEach(() => {
+    updateItemInCache(namedGift, gift(namedGift, 5));
+    updateItemInCache(convertedGift, gift(convertedGift, 5));
+  });
+
+  afterEach(() => {
+    delete getAllItemsFromCache()[namedGift];
+    delete getAllItemsFromCache()[convertedGift];
+    studentDataStore.value = {};
+    delete getAllGearsData()[2];
+  });
+
+  it('retains anonymous counts and updates EXP when a legacy named gift is edited', async () => {
+    const form = loadLegacyPlan();
+    await form.loadFromIndexedDB();
+    expect(form.boxesExp.value).toBe(200);
+    expect(form.unassignedSrGifts.value).toBe(3);
+
+    const input = document.createElement('input');
+    input.value = '3';
+    form.handleNonFavorGiftInput(namedGift, { target: input } as unknown as Event);
+
+    expect(form.nonFavorGiftTotals.value.SR).toBe(6);
+    expect(form.unassignedSrGifts.value).toBe(3);
+    expect(form.boxesExp.value).toBe(220);
+  });
+
+  it('combines named and anonymous SR for a box and restores the reservation on undo', async () => {
+    const form = loadLegacyPlan();
+    await form.loadFromIndexedDB();
+    form.confirmConversion(1, { [namedGift]: 1 });
+
+    expect(form.nonFavorGiftsMap.value[namedGift]).toBe(1);
+    expect(form.unassignedSrGifts.value).toBe(2);
+    expect(form.nonFavorGiftTotals.value.SR).toBe(3);
+    expect(form.boxFormData.value[namedGift]).toBe(1);
+    expect(form.boxFormData.value[convertedGift]).toBe(2);
+    expect(form.boxFormData.value[SELECTOR_BOX_ID]).toBe(2);
+    expect(form.boxesExp.value).toBe(260);
+
+    form.undoChanges();
+    expect(form.nonFavorGiftTotals.value.SR).toBe(5);
+    expect(form.boxFormData.value[namedGift]).toBeUndefined();
+    expect(form.boxFormData.value[SELECTOR_BOX_ID]).toBe(1);
+    form.redoChanges();
+    expect(form.boxFormData.value[namedGift]).toBe(1);
+    expect(form.boxFormData.value[SELECTOR_BOX_ID]).toBe(2);
+  });
+
+  it.each([
+    ['greedy', 2],
+    ['aware', 1],
+  ] as const)('keeps conversion ingredients reserved with %s autofill', async (mode, expected) => {
+    studentDataStore.value[2] = {
+      studentId: 2,
+      boxFormData: { [convertedGift]: 1 },
+    };
+    updateGearsData(2, [{ material: gift(convertedGift), materialQuantity: 1 }]);
+    const form = loadLegacyPlan();
+    await form.loadFromIndexedDB();
+    form.syncGifts(mode);
+
+    expect(form.nonFavorGiftsMap.value[convertedGift]).toBe(expected);
+    expect(form.boxFormData.value[convertedGift]).toBe(2);
+    expect(form.unassignedSrGifts.value).toBe(3);
   });
 });

@@ -12,6 +12,8 @@ import BondsStudentPicker from '@/components/bonds/BondsStudentPicker.vue';
 import DataLoadErrorBanner from '@/components/shared/DataLoadErrorBanner.vue';
 import LoadingSpinner from '@/components/shared/LoadingSpinner.vue';
 import { computeStudentBondExpTotal } from '@/lib/utils/bondExpUtils';
+import { getBondGiftBoxQuantities } from '@/lib/utils/bondGiftUtils';
+import { getResourceDataByIdSync } from '@/lib/stores/resourceCacheStore';
 import { enrichStudentWithGifts } from '@/lib/utils/studentDataHydrationUtils';
 import { $t } from '@/locales';
 import { useAnalytics } from '@/lib/hooks/useAnalytics';
@@ -104,7 +106,11 @@ const trackedStudents = computed<StudentProps[]>(() => {
         favoredGifts: s.Gifts,
         giftBoxes: s.Boxes,
         giftFormData: form?.giftFormData,
-        boxFormData: form?.boxFormData,
+        boxFormData: getBondGiftBoxQuantities(
+          form?.boxFormData,
+          form?.nonFavorGiftsMap,
+          (id) => getResourceDataByIdSync(id)?.Rarity,
+        ),
         otherExp: form?.otherExpData,
       });
       const bond = form?.bondDetailData?.currentBond ?? 1;

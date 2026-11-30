@@ -15,7 +15,6 @@ import MetaHeader from '@/components/shared/MetaHeader.vue';
 // someone expands the planned-sources section.
 const OtherExpPanel = defineAsyncComponent(() => import('@/components/bonds/OtherExpPanel.vue'));
 import type { OtherExpDataProps } from '@/types/gift';
-import { SR_GIFT_MATERIAL_ID } from '@/types/resource';
 import { HIDDEN_BOX_IDS } from '@/lib/constants/giftConstants';
 import { getStudentCollectionUrl } from '@/lib/utils/iconUtils';
 import { $t } from '@/locales';
@@ -49,6 +48,8 @@ const {
   giftFormData,
   boxFormData,
   nonFavorGiftsMap,
+  nonFavorGiftTotals,
+  unassignedSrGifts,
   otherExpData,
   shouldShowGiftGrade,
   convertBoxes,
@@ -96,9 +97,7 @@ const nonFavorGifts = computed(() => {
 });
 
 // --- Convert button gating ---
-const maxConversions = computed(() =>
-  Math.floor((boxFormData.value[SR_GIFT_MATERIAL_ID] ?? 0) / 2),
-);
+const maxConversions = computed(() => Math.floor(nonFavorGiftTotals.value.SR / 2));
 const canConvert = computed(() => maxConversions.value > 0);
 
 // --- Gift planning visibility ---
@@ -108,6 +107,7 @@ const otherGiftAllocationCount = computed(() =>
 );
 
 const hasAllocations = computed(() => {
+  if (otherGiftAllocationCount.value > 0) return true;
   for (const v of Object.values(giftFormData.value)) if (v > 0) return true;
   for (const v of Object.values(boxFormData.value)) if (v > 0) return true;
   return false;
@@ -308,6 +308,7 @@ function returnToStudentPage() {
           :box-form-data="boxFormData"
           :non-favor-gifts="showOtherGifts ? nonFavorGifts : undefined"
           :non-favor-values="nonFavorGiftsMap"
+          :non-favor-gift-totals="nonFavorGiftTotals"
           :should-show-gift-grade="shouldShowGiftGrade"
           show-favored-label
           @update-gift="onGiftInput"
@@ -321,6 +322,7 @@ function returnToStudentPage() {
       v-if="showConvertModal"
       :max-count="maxConversions"
       :non-favor-gifts-map="nonFavorGiftsMap"
+      :unassigned-sr-gifts="unassignedSrGifts"
       @confirm="onConfirmConversion"
       @cancel="cancelConversion"
     />

@@ -8,6 +8,8 @@ import { getAllGearsData } from '../stores/gearsStore';
 import { Material } from '../../types/upgrade';
 import { toNumericId } from '../utils/idCoercion';
 import { isUpgradePlanActive } from '../utils/studentPlanningUtils';
+import { getBondGiftReservations } from '@/lib/utils/bondGiftUtils';
+import type { FormRecord } from '@/lib/db/database';
 
 // Student gift usage for Student -> Gifts display
 interface StudentGiftUsage {
@@ -18,100 +20,59 @@ interface StudentGiftUsage {
 
 type GiftViewMode = 'needed' | 'missing' | 'leftover';
 
-function buildGiftNeededMap() {
-  const allGearsData = getAllGearsData();
-  const giftNeededMap = new Map<number, number>();
-
-  const addGiftNeed = (giftId: number, quantity: number) => {
-    if (quantity <= 0) return;
-    giftNeededMap.set(giftId, (giftNeededMap.get(giftId) ?? 0) + quantity);
-  };
-
-  Object.values(studentDataStore.value).forEach((form) => {
-    if (!form) return;
-    if (form.isOwned === false) return; // skip unowned
-
-    const giftFormData = form.giftFormData ?? {};
-    Object.entries(giftFormData).forEach(([giftId, qty]) => {
-      addGiftNeed(parseInt(giftId, 10), qty as number);
-    });
-
-    const nonFavorGiftsMap = form.nonFavorGiftsMap ?? {};
-    Object.entries(nonFavorGiftsMap).forEach(([giftId, qty]) => {
-      addGiftNeed(parseInt(giftId, 10), qty as number);
-    });
-
-    const boxFormData = form.boxFormData ?? {};
-    Object.entries(boxFormData).forEach(([boxId, qty]) => {
-      addGiftNeed(parseInt(boxId, 10), qty as number);
-    });
-  });
-
-  Object.entries(allGearsData).forEach(([studentId, materials]) => {
-    if (!isUpgradePlanActive(studentDataStore.value[toNumericId(studentId)])) return;
-    (materials as Material[]).forEach((material) => {
-      const materialId = material.material?.Id;
-      const category = material.material?.Category;
-      if (!materialId || category !== 'Favor') return;
-      addGiftNeed(materialId, material.materialQuantity);
-    });
-  });
-
-  return giftNeededMap;
+export function getGearGiftNeeds(excludeStudentId?: number): Record<number, number> {
+  const needs: Record<number, number> = {};
+  for (const [studentId, materials] of Object.entries(getAllGearsData())) {
+    const id = toNumericId(studentId);
+    if (id === excludeStudentId || !isUpgradePlanActive(studentDataStore.value[id])) continue;
+    for (const material of materials) {
+      const giftId = material.material?.Id;
+      if (!giftId || material.material?.Category !== 'Favor' || material.materialQuantity <= 0)
+        continue;
+      needs[giftId] = (needs[giftId] ?? 0) + material.materialQuantity;
+    }
+  }
+  return needs;
 }
 
-// Reactively cached bond-allocation map: rebuilt only when studentDataStore
-// changes, not on every tooltip hover or viewMode switch.
-// Shared by getStudentsWithGifts and getGiftsForStudent to avoid redundant
-// full-store scans.
-const _bondAllocated = computed(() => {
-  const map = new Map<number, number>();
-  Object.values(studentDataStore.value).forEach((form) => {
-    if (!form || form.isOwned === false) return;
-    const giftFormData = form.giftFormData ?? {};
-    const nonFavorGiftsMap = form.nonFavorGiftsMap ?? {};
-    [...Object.entries(giftFormData), ...Object.entries(nonFavorGiftsMap)].forEach(([id, qty]) => {
-      const giftId = parseInt(id, 10);
-      map.set(giftId, (map.get(giftId) ?? 0) + (qty as number));
-    });
-  });
-  return map;
-});
+function buildGiftNeededMap(): Record<number, number> {
+  const giftNeededById = getAllocatedGifts();
+  for (const [id, quantity] of Object.entries(getGearGiftNeeds())) {
+    const giftId = Number(id);
+    giftNeededById[giftId] = (giftNeededById[giftId] ?? 0) + quantity;
+  }
+  return giftNeededById;
+}
 
 /**
- * Total allocated gifts across all students, for computing available
- * quantities during autoFill. Pass `excludeStudentId` to omit one student.
+ * Total bond reservations across all students, for computing available
+ * quantities during autofill. Pass an ID to omit that student's reservations.
  */
 export function getAllocatedGifts(excludeStudentId?: number): Record<number, number> {
   const allocated: Record<number, number> = {};
-
-  Object.entries(studentDataStore.value).forEach(([studentId, form]) => {
-    if (excludeStudentId && toNumericId(studentId) === excludeStudentId) return;
-    if (form?.isOwned === false) return; // skip unowned
-
-    // Sum giftFormData (favored gifts)
-    const giftFormData = form.giftFormData ?? {};
-    Object.entries(giftFormData).forEach(([giftId, qty]) => {
+  for (const [studentId, form] of Object.entries(studentDataStore.value)) {
+    if (toNumericId(studentId) === excludeStudentId || !form || form.isOwned === false) continue;
+    for (const [giftId, quantity] of Object.entries(getBondGiftReservations(form))) {
       const id = toNumericId(giftId);
-      const quantity = qty as number;
-      if (quantity > 0) {
-        allocated[id] = (allocated[id] || 0) + quantity;
-      }
-    });
-
-    // Sum nonFavorGiftsMap (individual non-favor gifts)
-    // NOT boxFormData - that only has aggregated totals (100000, 100009)
-    const nonFavorGiftsMap = form.nonFavorGiftsMap ?? {};
-    Object.entries(nonFavorGiftsMap).forEach(([giftId, qty]) => {
-      const id = toNumericId(giftId);
-      const quantity = qty as number;
-      if (quantity > 0) {
-        allocated[id] = (allocated[id] || 0) + quantity;
-      }
-    });
-  });
-
+      allocated[id] = (allocated[id] ?? 0) + quantity;
+    }
+  }
   return allocated;
+}
+
+// Reuse total bond reservations for gear shortage calculations.
+const bondAllocated = computed(() => getAllocatedGifts());
+
+function getBondGiftRows(form: FormRecord, viewMode: GiftViewMode): StudentGiftUsage['gifts'] {
+  if (form.isOwned === false) return [];
+  const gifts: StudentGiftUsage['gifts'] = [];
+  for (const [id, needed] of Object.entries(getBondGiftReservations(form))) {
+    const gift = getResourceDataByIdSync(id);
+    if (!gift) continue;
+    const quantity = viewMode === 'missing' ? needed - (gift.QuantityOwned ?? 0) : needed;
+    if (quantity > 0) gifts.push({ gift, quantity });
+  }
+  return gifts;
 }
 
 export function useGiftCalculation() {
@@ -123,64 +84,13 @@ export function useGiftCalculation() {
     const studentsCollection = studentData.value || {};
     const resources = getAllItemsFromCache();
     const studentGiftsMap = new Map<string, StudentGiftUsage>();
-    const bondAllocated = _bondAllocated.value;
 
     Object.entries(studentDataStore.value).forEach(([studentId, form]) => {
       const student = studentsCollection[studentId];
       if (!student || !form) return;
-      if (form.isOwned === false) return; // skip unowned
 
-      const gifts: { gift: CachedResource; quantity: number }[] = [];
-      let totalGifts = 0;
-
-      const giftFormData = form.giftFormData ?? {};
-      const nonFavorGiftsMap = form.nonFavorGiftsMap ?? {};
-
-      // Process giftFormData (favored gifts)
-      Object.entries(giftFormData).forEach(([giftId, qty]) => {
-        const id = parseInt(giftId, 10);
-        const quantity = qty as number;
-        if (quantity <= 0) return;
-
-        const gift = getResourceDataByIdSync(id);
-        if (!gift) return;
-
-        const owned = resources[id]?.QuantityOwned ?? 0;
-
-        if (viewMode === 'missing') {
-          if (owned < quantity) {
-            const missing = quantity - owned;
-            gifts.push({ gift, quantity: missing });
-            totalGifts += missing;
-          }
-        } else {
-          gifts.push({ gift, quantity });
-          totalGifts += quantity;
-        }
-      });
-
-      // Process nonFavorGiftsMap (non-favor gifts)
-      Object.entries(nonFavorGiftsMap).forEach(([giftId, qty]) => {
-        const id = parseInt(giftId, 10);
-        const quantity = qty as number;
-        if (quantity <= 0) return;
-
-        const gift = getResourceDataByIdSync(id);
-        if (!gift) return;
-
-        const owned = resources[id]?.QuantityOwned ?? 0;
-
-        if (viewMode === 'missing') {
-          if (owned < quantity) {
-            const missing = quantity - owned;
-            gifts.push({ gift, quantity: missing });
-            totalGifts += missing;
-          }
-        } else {
-          gifts.push({ gift, quantity });
-          totalGifts += quantity;
-        }
-      });
+      const gifts = getBondGiftRows(form, viewMode);
+      const totalGifts = gifts.reduce((total, gift) => total + gift.quantity, 0);
 
       if (totalGifts > 0) {
         studentGiftsMap.set(studentId, {
@@ -197,7 +107,7 @@ export function useGiftCalculation() {
     const getGiftRemaining = (giftId: number) => {
       if (!giftRemainingForGear.has(giftId)) {
         const owned = resources[giftId]?.QuantityOwned ?? 0;
-        giftRemainingForGear.set(giftId, Math.max(0, owned - (bondAllocated.get(giftId) ?? 0)));
+        giftRemainingForGear.set(giftId, Math.max(0, owned - (bondAllocated.value[giftId] ?? 0)));
       }
       return giftRemainingForGear.get(giftId)!;
     };
@@ -255,52 +165,7 @@ export function useGiftCalculation() {
     if (!form || !isUpgradePlanActive(form)) return [];
 
     const resources = getAllItemsFromCache();
-    const gifts: { gift: CachedResource; quantity: number }[] = [];
-
-    // Process giftFormData (favored gifts)
-    const giftFormData = form.isOwned === false ? {} : (form.giftFormData ?? {});
-    Object.entries(giftFormData).forEach(([giftId, qty]) => {
-      const quantity = qty as number;
-      if (quantity <= 0) return;
-
-      const gift = getResourceDataByIdSync(toNumericId(giftId));
-      if (!gift) return;
-
-      const owned = resources[toNumericId(giftId)]?.QuantityOwned ?? 0;
-
-      if (viewMode === 'missing') {
-        if (owned < quantity) {
-          gifts.push({ gift, quantity: quantity - owned });
-        }
-      } else {
-        gifts.push({ gift, quantity });
-      }
-    });
-
-    // Process nonFavorGiftsMap (non-favor gifts)
-    const nonFavorGiftsMap = form.isOwned === false ? {} : (form.nonFavorGiftsMap ?? {});
-    Object.entries(nonFavorGiftsMap).forEach(([giftId, qty]) => {
-      const quantity = qty as number;
-      if (quantity <= 0) return;
-
-      const gift = getResourceDataByIdSync(toNumericId(giftId));
-      if (!gift) return;
-
-      const owned = resources[toNumericId(giftId)]?.QuantityOwned ?? 0;
-
-      if (viewMode === 'missing') {
-        if (owned < quantity) {
-          gifts.push({ gift, quantity: quantity - owned });
-        }
-      } else {
-        gifts.push({ gift, quantity });
-      }
-    });
-
-    // Process exclusive gear gift materials (Category === 'Favor') from gears store
-    // For missing mode, use the cached bondAllocated map (O(1): no store scan).
-    const bondAllocatedForGear =
-      viewMode === 'missing' ? _bondAllocated.value : new Map<number, number>();
+    const gifts = getBondGiftRows(form, viewMode);
 
     const allGearsData = getAllGearsData();
     const studentGearMaterials = allGearsData[studentId] || [];
@@ -319,7 +184,7 @@ export function useGiftCalculation() {
       const owned = resources[materialId]?.QuantityOwned ?? 0;
 
       if (viewMode === 'missing') {
-        const remaining = Math.max(0, owned - (bondAllocatedForGear.get(materialId) ?? 0));
+        const remaining = Math.max(0, owned - (bondAllocated.value[materialId] ?? 0));
         if (remaining < quantity) {
           gifts.push({ gift, quantity: quantity - remaining });
         }
@@ -334,41 +199,23 @@ export function useGiftCalculation() {
   // Get leftover gifts (owned - needed) aggregated by gift ID
   const getGiftLeftovers = () => {
     const resources = getAllItemsFromCache();
-    const giftNeededMap = buildGiftNeededMap();
-
     const leftovers: { gift: CachedResource; quantity: number; remaining: number }[] = [];
-    giftNeededMap.forEach((needed, giftId) => {
+    for (const [giftId, needed] of Object.entries(buildGiftNeededMap())) {
       const gift = getResourceDataByIdSync(giftId);
-      if (!gift) return;
+      if (!gift) continue;
 
-      const owned = resources[giftId]?.QuantityOwned ?? 0;
+      const owned = resources[toNumericId(giftId)]?.QuantityOwned ?? 0;
       const remaining = owned - needed;
-      if (remaining <= 0) return;
-
-      leftovers.push({
-        gift,
-        quantity: remaining,
-        remaining,
-      });
-    });
-
+      if (remaining > 0) leftovers.push({ gift, quantity: remaining, remaining });
+    }
     return leftovers.sort((a, b) => b.quantity - a.quantity);
-  };
-
-  const getGiftNeededById = () => {
-    const giftNeededMap = buildGiftNeededMap();
-    const neededById: Record<number, number> = {};
-    giftNeededMap.forEach((needed, giftId) => {
-      neededById[giftId] = needed;
-    });
-    return neededById;
   };
 
   return {
     getStudentsWithGifts,
     getGiftsForStudent,
     getGiftLeftovers,
-    getGiftNeededById,
+    getGiftNeededById: buildGiftNeededMap,
     getAllocatedGifts,
   };
 }

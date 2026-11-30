@@ -2,7 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import type { StudentProps } from '@/types/student';
-import type { CachedResource } from '@/types/resource';
+import {
+  SELECTOR_BOX_ID,
+  SR_GIFT_MATERIAL_ID,
+  SSR_GIFT_MATERIAL_ID,
+  type CachedResource,
+} from '@/types/resource';
 import type { Material } from '@/types/upgrade';
 import { studentDataStore } from '@/lib/stores/studentStore';
 import { updateMaterialsData } from '@/lib/stores/materialsStore';
@@ -116,6 +121,38 @@ describe('unowned upgrade plans across inventory consumers', () => {
     expect(gifts.getStudentsWithGifts()[0].totalGifts).toBe(4);
     expect(gifts.getGiftsForStudent(1)).toMatchObject([{ quantity: 4 }]);
     expect(getAllocatedGifts()).toEqual({});
+  });
+
+  it('shares physical gift reservations across inventory summaries, gear deficits, and autofill', () => {
+    const box = resource(SELECTOR_BOX_ID, 'Consumable', '');
+    updateItemInCache(box.Id, box);
+    updateItemInCache(gift.Id, { ...gift, QuantityOwned: 13 });
+    studentDataStore.value = {
+      1: {
+        ...studentDataStore.value[1],
+        isOwned: true,
+        giftFormData: { 5001: 2 },
+        nonFavorGiftsMap: { 5001: 3 },
+        boxFormData: {
+          5001: 6,
+          [SELECTOR_BOX_ID]: 4,
+          [SR_GIFT_MATERIAL_ID]: 3,
+          [SSR_GIFT_MATERIAL_ID]: 5,
+        },
+      },
+    };
+    const gifts = useGiftCalculation();
+    expect(getAllocatedGifts()).toEqual({ [gift.Id]: 11, [box.Id]: 4 });
+    expect(getAllocatedGifts(1)).toEqual({});
+    expect(gifts.getGiftNeededById()).toEqual({ [gift.Id]: 15, [box.Id]: 4 });
+    expect(gifts.getStudentsWithGifts()[0].totalGifts).toBe(19);
+    expect(gifts.getGiftsForStudent(1)).toEqual([
+      { gift: { ...gift, QuantityOwned: 13 }, quantity: 11 },
+      { gift: box, quantity: 4 },
+      { gift: { ...gift, QuantityOwned: 13 }, quantity: 4 },
+    ]);
+    expect(gifts.getStudentsWithGifts('missing')[0].totalGifts).toBe(6);
+    expect(gifts.getGiftsForStudent(1, 'missing').map(({ quantity }) => quantity)).toEqual([4, 2]);
   });
 
   it('removes costs reactively when stopped and restores them without double counting on recruitment', () => {

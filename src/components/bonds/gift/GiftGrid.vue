@@ -21,6 +21,7 @@ const props = defineProps<{
   // useStudentForm) so the cards reflect the actual tracked individual values
   // rather than 0 from giftFormData.
   nonFavorValues?: Record<number, number>;
+  nonFavorGiftTotals: { SR: number; SSR: number };
   // When true, renders a "Favored gifts" section header above the main grid
   // for visual parity with the "Other gifts" section. BondsPage sets this true.
   showFavoredLabel?: boolean;
@@ -35,22 +36,6 @@ const emit = defineEmits<{
 const hasGifts = computed(() => (props.student.Gifts?.length ?? 0) > 0);
 const hasBoxes = computed(() => (props.student.Boxes?.length ?? 0) > 0);
 const hasNonFavor = computed(() => (props.nonFavorGifts?.length ?? 0) > 0);
-
-// SR and SSR non-favored gifts each share a single EXP value within their rarity,
-// so a per-rarity total doubles as a sanity check against the aggregate that
-// bond EXP is computed from (boxFormData[SR_GIFT_MATERIAL_ID] / [SSR_]).
-const nonFavorTotals = computed(() => {
-  const values = props.nonFavorValues ?? {};
-  let sr = 0;
-  let ssr = 0;
-  for (const item of props.nonFavorGifts ?? []) {
-    const qty = values[item.gift.Id] ?? 0;
-    if (qty <= 0) continue;
-    if (item.gift.Rarity === 'SR') sr += qty;
-    else if (item.gift.Rarity === 'SSR') ssr += qty;
-  }
-  return { sr, ssr };
-});
 
 function buildBreakdown(
   items: GiftProps[] | undefined,
@@ -149,10 +134,10 @@ const convertBox = computed(() => !!props.convertBox);
         <span>{{ $t('otherGifts') }}</span>
         <span class="gifts-section-totals">
           <span
-            >{{ $t('totalSr') }}: <strong>{{ nonFavorTotals.sr }}</strong></span
+            >{{ $t('totalSr') }}: <strong>{{ nonFavorGiftTotals.SR }}</strong></span
           >
           <span
-            >{{ $t('totalSsr') }}: <strong>{{ nonFavorTotals.ssr }}</strong></span
+            >{{ $t('totalSsr') }}: <strong>{{ nonFavorGiftTotals.SSR }}</strong></span
           >
           <button
             v-if="otherTotalExp > 0"

@@ -464,7 +464,10 @@ const en = {
   convertMaterialAmount: 'Boxes to create',
   convertMaterialCost: 'Fusion keystones: {stones} · SR gifts: {gifts}',
   convertMaterialDesc: 'Select which gifts to use as materials ({needed} needed):',
+  convertMaterialMixedDesc:
+    'Choose named gifts to use. Up to {available} unassigned SR gifts can cover the rest.',
   convertMaterialSelected: '{current} / {needed} selected',
+  convertMaterialMixedSelected: '{current} / {needed} ready ({unassigned} unassigned)',
   convertMaterialConfirm: 'Convert',
   convertMaterialInventoryNote:
     'Does not deduct from your owned counts. Update them after converting in-game.',
@@ -1588,7 +1591,10 @@ const jp: TranslationTree = {
   convertMaterialAmount: '作成するボックス数',
   convertMaterialCost: '融合キーストーン: {stones}個 · SRギフト: {gifts}個',
   convertMaterialDesc: '素材として使用するギフトを選択してください（{needed}個必要）：',
+  convertMaterialMixedDesc:
+    '素材に使うギフトを選択してください。不足分は未指定のSRギフトで{available}個まで補えます。',
   convertMaterialSelected: '{current} / {needed} 個選択済み',
+  convertMaterialMixedSelected: '{current} / {needed} 個準備済み（未指定{unassigned}個）',
   convertMaterialConfirm: '変換',
   convertMaterialInventoryNote:
     '所持数は変更されません。ゲーム内で変換を実行した後、所持数を更新してください。',
@@ -2703,7 +2709,10 @@ const kr: TranslationTree = {
   convertMaterialAmount: '만들 상자 수',
   convertMaterialCost: '융합 키스톤: {stones}개 · SR 선물: {gifts}개',
   convertMaterialDesc: '재료로 사용할 선물을 선택하세요({needed}개 필요):',
+  convertMaterialMixedDesc:
+    '재료로 사용할 선물을 선택하세요. 부족한 수량은 미지정 SR 선물로 {available}개까지 채울 수 있습니다.',
   convertMaterialSelected: '{current} / {needed}개 선택됨',
+  convertMaterialMixedSelected: '{current} / {needed}개 준비됨 (미지정 {unassigned}개)',
   convertMaterialConfirm: '변환',
   convertMaterialInventoryNote:
     '보유 수량은 차감되지 않습니다. 게임 내에서 변환한 뒤 수량을 갱신하세요.',

@@ -12,6 +12,7 @@ import '@/styles/modalActions.css';
 const props = defineProps<{
   nonFavorGiftsMap: Record<number, number>;
   maxCount: number;
+  unassignedSrGifts: number;
 }>();
 
 const emit = defineEmits<{
@@ -24,6 +25,10 @@ const selection = ref<Record<number, number>>({});
 
 const totalSelected = computed(() => Object.values(selection.value).reduce((s, q) => s + q, 0));
 const giftsNeeded = computed(() => conversionCount.value * 2);
+const unassignedNeeded = computed(() => giftsNeeded.value - totalSelected.value);
+const unassignedUsed = computed(() =>
+  Math.min(Math.max(0, unassignedNeeded.value), props.unassignedSrGifts),
+);
 
 // Only SR gifts can be used as conversion materials in-game
 const giftEntries = computed(() =>
@@ -33,14 +38,15 @@ const giftEntries = computed(() =>
       available: qty,
       resource: getResourceDataByIdSync(Number(id)),
     }))
-    .filter((e) => e.resource && e.resource.Rarity === 'SR'),
+    .filter((e) => e.available > 0 && e.resource?.Rarity === 'SR'),
 );
 const hasIndividualTracking = computed(() => giftEntries.value.length > 0);
 const isReady = computed(
   () =>
     conversionCount.value >= 1 &&
     conversionCount.value <= props.maxCount &&
-    (!hasIndividualTracking.value || totalSelected.value === giftsNeeded.value),
+    unassignedNeeded.value >= 0 &&
+    unassignedNeeded.value <= props.unassignedSrGifts,
 );
 
 watch(
@@ -109,7 +115,11 @@ useDocumentListener('keydown', (event) => {
         </div>
 
         <p v-if="hasIndividualTracking" class="convert-desc">
-          {{ $t('convertMaterialDesc', { needed: giftsNeeded }) }}
+          {{
+            unassignedSrGifts > 0
+              ? $t('convertMaterialMixedDesc', { available: unassignedSrGifts })
+              : $t('convertMaterialDesc', { needed: giftsNeeded })
+          }}
         </p>
 
         <div v-if="hasIndividualTracking" class="convert-gift-grid">
@@ -138,7 +148,15 @@ useDocumentListener('keydown', (event) => {
         </div>
 
         <div v-if="hasIndividualTracking" class="convert-counter" :class="{ ready: isReady }">
-          {{ $t('convertMaterialSelected', { current: totalSelected, needed: giftsNeeded }) }}
+          {{
+            unassignedSrGifts > 0
+              ? $t('convertMaterialMixedSelected', {
+                  current: totalSelected + unassignedUsed,
+                  needed: giftsNeeded,
+                  unassigned: unassignedUsed,
+                })
+              : $t('convertMaterialSelected', { current: totalSelected, needed: giftsNeeded })
+          }}
         </div>
 
         <p class="convert-inventory-note">{{ $t('convertMaterialInventoryNote') }}</p>

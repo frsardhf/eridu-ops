@@ -28,9 +28,9 @@ import {
 } from '../../types/gift';
 import { loadFormDataToRefs, saveFormData } from '../services/studentPersistenceService';
 import { buildDefaultFormData } from '../services/studentFormService';
-import { setStudentDataDirect, studentDataStore } from '../stores/studentStore';
+import { setStudentDataDirect } from '../stores/studentStore';
 import { updateMaterialsData } from '../stores/materialsStore';
-import { updateGearsData, getAllGearsData } from '../stores/gearsStore';
+import { updateGearsData } from '../stores/gearsStore';
 import { calculateAllMaterials } from '../utils/upgradeMaterialUtils';
 import { calculateAllGears, getMaxTierForTypeSync } from '../utils/gearMaterialUtils';
 import { MAX_POTENTIAL_LEVEL } from '../utils/upgradeUtils';
@@ -51,12 +51,15 @@ import {
   SSR_GIFT_MATERIAL_ID,
   YELLOW_STONE_ID,
 } from '../../types/resource';
-import { BOX_ITEM_IDS } from '../constants/giftConstants';
-import { getAllocatedGifts } from './useGiftCalculation';
+import {
+  getBondConversionReservations,
+  getBondGiftBoxQuantities,
+  getNonFavorGiftCounts,
+} from '../utils/bondGiftUtils';
+import { getAllocatedGifts, getGearGiftNeeds } from './useGiftCalculation';
 import { useDebouncedFormPersistence } from './useDebouncedFormPersistence';
 import bondData from '../../data/data.json';
 import type { PlanHistorySource } from '../db/database';
-import { isUpgradePlanActive } from '../utils/studentPlanningUtils';
 import { currentGameServer } from '../stores/uiPrefsStore';
 import { isUniqueItemUpcomingOnServer } from '../utils/studentAvailabilityUtils';
 
@@ -355,7 +358,18 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
 
   // --- XP / Bond computeds ---
   const giftsExp = computed(() => calculateGiftStackExp(student().Gifts, giftFormData.value));
-  const boxesExp = computed(() => calculateGiftStackExp(student().Boxes, boxFormData.value));
+  const getGiftRarity = (id: number) => getResourceDataByIdSync(id)?.Rarity;
+  const nonFavorGiftCounts = computed(() =>
+    getNonFavorGiftCounts(boxFormData.value, nonFavorGiftsMap.value, getGiftRarity),
+  );
+  const nonFavorGiftTotals = computed(() => nonFavorGiftCounts.value.total);
+  const unassignedSrGifts = computed(() => nonFavorGiftCounts.value.unassigned.SR);
+  const boxesExp = computed(() =>
+    calculateGiftStackExp(
+      student().Boxes,
+      getBondGiftBoxQuantities(boxFormData.value, nonFavorGiftsMap.value, getGiftRarity),
+    ),
+  );
   const cafeDays = computed(() =>
     computeCafeDays(
       otherExpData.value.cafeStartDateIso,
@@ -619,67 +633,62 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     giftFormData.value[giftId] = parseInt(input.value) || 0;
   }
 
+  function storeNonFavorTotal(
+    boxes: Record<string, number>,
+    id: number,
+    total: number,
+    named: number,
+  ) {
+    // The named quantities already describe the total when no anonymous amount remains.
+    if (total === named) delete boxes[id];
+    else boxes[id] = total;
+  }
+
   function handleBoxInput(boxId: number, event: Event) {
     savePreviousState();
     removeLeadingZeros(event);
     const input = event.target as HTMLInputElement;
-    const newValue = parseInt(input.value) || 0;
-    boxFormData.value[boxId] = newValue;
-
-    // Manual aggregate edits below the per-rarity sum invalidate per-gift tracking.
-    if (boxId === SR_GIFT_MATERIAL_ID) clearNonFavorIfOvercount('SR', newValue);
-    if (boxId === SSR_GIFT_MATERIAL_ID) clearNonFavorIfOvercount('SSR', newValue);
+    const quantity = Math.max(0, parseInt(input.value, 10) || 0);
+    if (boxId === SR_GIFT_MATERIAL_ID || boxId === SSR_GIFT_MATERIAL_ID) {
+      const rarity = boxId === SR_GIFT_MATERIAL_ID ? 'SR' : 'SSR';
+      const named = nonFavorGiftCounts.value.named[rarity];
+      storeNonFavorTotal(boxFormData.value, boxId, Math.max(quantity, named), named);
+    } else {
+      boxFormData.value[boxId] = quantity;
+    }
   }
 
-  // Re-derives the SR/SSR aggregate entries in boxFormData from the per-gift
-  // counts in nonFavorGiftsMap so bond EXP (which reads the aggregate) stays
-  // in sync when individual non-favored gifts are edited.
-  function recomputeNonFavorAggregates() {
-    let sr = 0,
-      ssr = 0;
-    Object.entries(nonFavorGiftsMap.value).forEach(([id, qty]) => {
-      const rarity = getResourceDataByIdSync(Number(id))?.Rarity;
-      if (rarity === 'SR') sr += qty;
-      if (rarity === 'SSR') ssr += qty;
-    });
-    boxFormData.value[SR_GIFT_MATERIAL_ID] = sr;
-    boxFormData.value[SSR_GIFT_MATERIAL_ID] = ssr;
+  function replaceNonFavorGifts(next: Record<number, number>) {
+    const previous = nonFavorGiftCounts.value;
+    const { named } = getNonFavorGiftCounts(undefined, next, getGiftRarity);
+    const boxes = { ...boxFormData.value };
+    // Adjust the prior total by the known named change. Legacy amounts with missing
+    // rarity metadata remain in the total and can resolve when the catalog is loaded.
+    storeNonFavorTotal(
+      boxes,
+      SR_GIFT_MATERIAL_ID,
+      Math.max(0, previous.total.SR + named.SR - previous.named.SR),
+      named.SR,
+    );
+    storeNonFavorTotal(
+      boxes,
+      SSR_GIFT_MATERIAL_ID,
+      Math.max(0, previous.total.SSR + named.SSR - previous.named.SSR),
+      named.SSR,
+    );
+    nonFavorGiftsMap.value = next;
+    boxFormData.value = boxes;
   }
 
   function handleNonFavorGiftInput(giftId: number, event: Event) {
     savePreviousState();
     removeLeadingZeros(event);
     const input = event.target as HTMLInputElement;
-    const newValue = parseInt(input.value) || 0;
-    if (newValue <= 0) delete nonFavorGiftsMap.value[giftId];
-    else nonFavorGiftsMap.value[giftId] = newValue;
-    recomputeNonFavorAggregates();
-  }
-
-  // When the aggregate stepper drops below the tracked per-gift sum, we can't
-  // tell which specific gifts were removed: clear that rarity's tracking.
-  function clearNonFavorIfOvercount(rarity: 'SR' | 'SSR', newTotal: number) {
-    const nonFavorIds = Object.keys(nonFavorGiftsMap.value).filter(
-      (id) => getResourceDataByIdSync(Number(id))?.Rarity === rarity,
-    );
-    const nonFavorSum = nonFavorIds.reduce(
-      (s, id) => s + (nonFavorGiftsMap.value[Number(id)] ?? 0),
-      0,
-    );
-
-    const convertedIds = Object.keys(boxFormData.value).filter(
-      (id) =>
-        !BOX_ITEM_IDS.has(Number(id)) && getResourceDataByIdSync(Number(id))?.Rarity === rarity,
-    );
-    const convertedSum = convertedIds.reduce(
-      (s, id) => s + (boxFormData.value[Number(id)] ?? 0),
-      0,
-    );
-
-    if (newTotal < nonFavorSum + convertedSum) {
-      nonFavorIds.forEach((id) => delete nonFavorGiftsMap.value[Number(id)]);
-      convertedIds.forEach((id) => delete boxFormData.value[Number(id)]);
-    }
+    const quantity = parseInt(input.value, 10) || 0;
+    const next = { ...nonFavorGiftsMap.value };
+    if (quantity <= 0) delete next[giftId];
+    else next[giftId] = quantity;
+    replaceNonFavorGifts(next);
   }
 
   function handleBondInput(value: number) {
@@ -723,62 +732,54 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
 
   // --- Convert / Sync gifts ---
   function convertBoxes() {
-    if (!student()?.Boxes?.length) return;
-
-    const srCount = boxFormData.value[SR_GIFT_MATERIAL_ID] ?? 0;
-    if (srCount < 2) return;
+    if (!student()?.Boxes?.length || nonFavorGiftTotals.value.SR < 2) return;
     showConvertModal.value = true;
   }
 
   function confirmConversion(conversionCount: number, selection: Record<number, number>) {
-    const srCount = boxFormData.value[SR_GIFT_MATERIAL_ID] ?? 0;
-    const maxCount = Math.floor(srCount / 2);
-    if (!Number.isInteger(conversionCount) || conversionCount < 1 || conversionCount > maxCount) {
+    const counts = nonFavorGiftCounts.value;
+    const required = conversionCount * 2;
+    if (!Number.isInteger(conversionCount) || conversionCount < 1 || required > counts.total.SR)
       return;
-    }
 
-    const trackedSrEntries = Object.entries(nonFavorGiftsMap.value).filter(
-      ([id]) => getResourceDataByIdSync(Number(id))?.Rarity === 'SR',
-    );
-    if (trackedSrEntries.length > 0) {
-      const trackedSrIds = new Set(trackedSrEntries.map(([id]) => Number(id)));
-      let selectedCount = 0;
-      for (const [id, quantity] of Object.entries(selection)) {
-        const giftId = Number(id);
-        const available = nonFavorGiftsMap.value[giftId] ?? 0;
-        if (
-          !trackedSrIds.has(giftId) ||
-          !Number.isInteger(quantity) ||
-          quantity < 0 ||
-          quantity > available
-        ) {
-          return;
-        }
-        selectedCount += quantity;
+    let selectedCount = 0;
+    for (const [id, quantity] of Object.entries(selection)) {
+      const giftId = Number(id);
+      if (
+        !Number.isInteger(quantity) ||
+        quantity < 0 ||
+        (quantity > 0 &&
+          (getGiftRarity(giftId) !== 'SR' || quantity > (nonFavorGiftsMap.value[giftId] ?? 0)))
+      ) {
+        return;
       }
-      if (selectedCount !== conversionCount * 2) return;
+      selectedCount += quantity;
     }
+    const unassignedUsed = required - selectedCount;
+    if (unassignedUsed < 0 || unassignedUsed > counts.unassigned.SR) return;
 
     showConvertModal.value = false;
     savePreviousState();
-
-    // Move the user's selected per-gift counts from nonFavorGiftsMap into
-    // boxFormData so they remain counted as "needed" for the leftover calc.
-    for (const [id, qty] of Object.entries(selection)) {
+    const named = { ...nonFavorGiftsMap.value };
+    const boxes = { ...boxFormData.value };
+    for (const [id, quantity] of Object.entries(selection)) {
+      if (quantity === 0) continue;
       const giftId = Number(id);
-      const remaining = (nonFavorGiftsMap.value[giftId] ?? 0) - qty;
-      if (remaining <= 0) delete nonFavorGiftsMap.value[giftId];
-      else nonFavorGiftsMap.value[giftId] = remaining;
-      if (qty > 0) {
-        boxFormData.value[giftId] = (boxFormData.value[giftId] ?? 0) + qty;
-      }
+      const remaining = named[giftId] - quantity;
+      if (remaining > 0) named[giftId] = remaining;
+      else delete named[giftId];
+      boxes[giftId] = (boxes[giftId] ?? 0) + quantity;
     }
-
-    const nextBoxData = { ...boxFormData.value };
-    delete nextBoxData[YELLOW_STONE_ID];
-    nextBoxData[SR_GIFT_MATERIAL_ID] = srCount - conversionCount * 2;
-    nextBoxData[SELECTOR_BOX_ID] = (nextBoxData[SELECTOR_BOX_ID] ?? 0) + conversionCount;
-    boxFormData.value = nextBoxData;
+    delete boxes[YELLOW_STONE_ID];
+    storeNonFavorTotal(
+      boxes,
+      SR_GIFT_MATERIAL_ID,
+      counts.total.SR - required,
+      counts.named.SR - selectedCount,
+    );
+    boxes[SELECTOR_BOX_ID] = (boxes[SELECTOR_BOX_ID] ?? 0) + conversionCount;
+    nonFavorGiftsMap.value = named;
+    boxFormData.value = boxes;
   }
 
   function cancelConversion() {
@@ -822,64 +823,39 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   }
 
   // --- Sync-from-inventory ---
-  // Returns gear material needs (Category === 'Favor') across all OTHER
-  // active upgrade plans. Used by `syncGifts('aware')` to reserve gifts before
-  // greedy-filling the current student's inputs.
-  function getGearGiftNeedsExcluding(excludeStudentId: number): Record<number, number> {
-    const needs: Record<number, number> = {};
-    const allGearsData = getAllGearsData();
-    Object.entries(allGearsData).forEach(([studentId, materials]) => {
-      if (Number(studentId) === excludeStudentId) return;
-      if (!isUpgradePlanActive(studentDataStore.value[Number(studentId)])) return;
-      (materials as Material[]).forEach((material) => {
-        if (material.material?.Category !== 'Favor') return;
-        const id = material.material?.Id;
-        if (!id) return;
-        needs[id] = (needs[id] ?? 0) + material.materialQuantity;
-      });
-    });
-    return needs;
-  }
-
   function syncGifts(mode: 'greedy' | 'aware') {
+    const activeStudent = student();
+    if (!activeStudent?.Gifts) return;
     savePreviousState();
 
-    const resources = getAllItemsFromCache();
-    const allocatedByOthers = getAllocatedGifts(student()?.Id);
-    const gearNeeds = mode === 'aware' ? getGearGiftNeedsExcluding(student().Id) : {};
-
-    const gifts = Object.values(resources ?? {}).filter((r) => r && r.Category === 'Favor');
-
-    if (!giftFormData.value) giftFormData.value = {};
-    nonFavorGiftsMap.value = {};
-
-    let nonFavorGiftsSr = 0;
-    let nonFavorGiftsSsr = 0;
-    // SchaleDB blacklist: certain SSR gifts (selectors) shouldn't auto-fill
-    // because they're better spent manually.
-    const blackListIds = [5996, 5997, 5998, 5999];
-
-    if (student()?.Gifts) {
-      gifts.forEach((gift) => {
-        if (!gift.Id) return;
-        const owned = gift.QuantityOwned ?? 0;
-        const alreadyAllocated = allocatedByOthers[gift.Id] ?? 0;
-        const available = Math.max(0, owned - alreadyAllocated - (gearNeeds[gift.Id] ?? 0));
-        const isStudentGift = (student()?.Gifts ?? []).some((g) => g.gift.Id === gift.Id);
-
-        if (isStudentGift) {
-          giftFormData.value[gift.Id] = available;
-        } else {
-          if (available > 0) nonFavorGiftsMap.value[gift.Id] = available;
-          if (gift.Rarity === 'SR') nonFavorGiftsSr += available;
-          if (gift.Rarity === 'SSR' && !blackListIds.includes(gift.Id))
-            nonFavorGiftsSsr += available;
-        }
-      });
+    const allocatedByOthers = getAllocatedGifts(activeStudent.Id);
+    const ownConversions = getBondConversionReservations(boxFormData.value);
+    const gearNeeds = mode === 'aware' ? getGearGiftNeeds(activeStudent.Id) : {};
+    const favoredIds = new Set(activeStudent.Gifts.map(({ gift }) => gift.Id));
+    // Selectors are deliberately kept manual. Preserve existing entries from older plans.
+    const manualOnly = new Set([5996, 5997, 5998, 5999, SR_GIFT_MATERIAL_ID, SSR_GIFT_MATERIAL_ID]);
+    const favored = { ...giftFormData.value };
+    const named = { ...nonFavorGiftsMap.value };
+    for (const gift of Object.values(getAllItemsFromCache())) {
+      if (gift.Category !== 'Favor' || manualOnly.has(gift.Id)) continue;
+      const available = Math.max(
+        0,
+        (gift.QuantityOwned ?? 0) -
+          (allocatedByOthers[gift.Id] ?? 0) -
+          (ownConversions[gift.Id] ?? 0) -
+          (gearNeeds[gift.Id] ?? 0),
+      );
+      if (favoredIds.has(gift.Id)) {
+        favored[gift.Id] = available;
+        delete named[gift.Id];
+      } else {
+        delete favored[gift.Id];
+        if (available > 0) named[gift.Id] = available;
+        else delete named[gift.Id];
+      }
     }
-
-    boxFormData.value[SR_GIFT_MATERIAL_ID] = nonFavorGiftsSr;
-    boxFormData.value[SSR_GIFT_MATERIAL_ID] = nonFavorGiftsSsr;
+    giftFormData.value = favored;
+    replaceNonFavorGifts(named);
   }
 
   function closeModal() {
@@ -900,6 +876,8 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
     giftFormData,
     boxFormData,
     nonFavorGiftsMap,
+    nonFavorGiftTotals,
+    unassignedSrGifts,
     bondDetailData,
     otherExpData,
     currentBond,
