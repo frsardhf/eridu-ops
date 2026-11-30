@@ -4,6 +4,7 @@ import type { FormRecord } from '@/lib/db/database';
 import { downloadLocalStorageData, importLocalStorageData } from '../importExportService';
 
 const storage = vi.hoisted(() => ({
+  clearForms: vi.fn(),
   forms: {} as Record<number, FormRecord>,
   put: vi.fn<(forms: FormRecord[]) => Promise<void>>(),
 }));
@@ -18,7 +19,7 @@ vi.mock('../planHistoryService', () => ({ clearPlanHistory: vi.fn() }));
 vi.mock('@/lib/db/database', () => ({
   db: {
     transaction: async (_mode: string, _tables: unknown[], write: () => Promise<void>) => write(),
-    forms: { clear: vi.fn(), bulkPut: storage.put },
+    forms: { clear: storage.clearForms, bulkPut: storage.put },
     items_inventory: { clear: vi.fn(), bulkPut: vi.fn() },
     equipment_inventory: { clear: vi.fn(), bulkPut: vi.fn() },
   },
@@ -107,5 +108,30 @@ describe('native future-plan backups', () => {
         scanObservation: { observedAt: legacy.scanObservation.observedAt },
       },
     ]);
+  });
+});
+
+describe('saved form validation', () => {
+  it('normalizes array rows with legacy string IDs', async () => {
+    const text = JSON.stringify({
+      version: '3.0',
+      userData: { forms: [{ id: '97', isOwned: false }] },
+    });
+    expect(await importLocalStorageData(new File([text], 'array.json'))).toBe(true);
+    expect(storage.put).toHaveBeenLastCalledWith([{ studentId: 97, isOwned: false }]);
+  });
+
+  it.each([
+    { 1: { studentId: 2 } },
+    [{ studentId: 1 }, { id: '1' }],
+    { broken: { isOwned: true } },
+  ])('rejects invalid forms before replacing existing data (%j)', async (forms) => {
+    storage.clearForms.mockClear();
+    storage.put.mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const text = JSON.stringify({ version: '3.0', userData: { forms } });
+    await expect(importLocalStorageData(new File([text], 'invalid.json'))).rejects.toThrow();
+    expect(storage.clearForms).not.toHaveBeenCalled();
+    expect(storage.put).not.toHaveBeenCalled();
   });
 });

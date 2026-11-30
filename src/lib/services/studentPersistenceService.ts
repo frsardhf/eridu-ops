@@ -31,14 +31,10 @@ export async function saveFormData(
 
   try {
     const numericId = toNumericId(studentId);
-    const before = normalizeStudentForm(
-      (await dbGetFormData(numericId)) ?? { studentId: numericId },
-    );
-    const saved = await dbSaveFormData(numericId, data);
-    if (saved) {
-      await recordPlanHistoryEvent(historySource, [{ studentId: numericId, before, after: saved }]);
-    }
-    return saved;
+    const change = await dbSaveFormData(numericId, data);
+    if (!change) return null;
+    await recordPlanHistoryEvent(historySource, [change]);
+    return change.after;
   } catch (error) {
     console.error('Error saving form data to IndexedDB:', error);
     return null;

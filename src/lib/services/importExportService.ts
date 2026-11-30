@@ -12,7 +12,7 @@ import {
 import type { ItemsInventoryRecord, FormRecord } from '../db/database';
 import { getSettings, saveSettings, type AppSettings } from '../utils/settingsStorage';
 import { db } from '../db/database';
-import { normalizeStudentForm } from '../db/normalizeStudentForm';
+import { decodeSavedStudentForms } from '../db/decodeSavedStudentForms';
 import { clearPlanHistory } from './planHistoryService';
 
 /**
@@ -124,18 +124,10 @@ interface ImportV3Blob {
 async function importV3Format(importData: ImportV3Blob): Promise<void> {
   const { userData, settings } = importData;
 
-  // Convert forms from Record to Array (before transaction: no DB access needed)
-  let formsArray: FormRecord[] = [];
-  if (userData.forms) {
-    if (Array.isArray(userData.forms)) {
-      formsArray = userData.forms;
-    } else if (typeof userData.forms === 'object') {
-      formsArray = Object.entries(userData.forms).map(([studentId, formData]) => {
-        const { id, ...rest } = formData as Record<string, unknown>;
-        return { studentId: Number(studentId), ...rest } as FormRecord;
-      });
-    }
+  if (!userData || typeof userData !== 'object' || Array.isArray(userData)) {
+    throw new Error('Invalid user data in Eridu Ops backup.');
   }
+  const formsArray = decodeSavedStudentForms(userData.forms);
 
   // Support both 'resources' (legacy key) and 'items' (canonical key) for items inventory
   const itemsSource = userData.items ?? userData.resources;
@@ -150,9 +142,7 @@ async function importV3Format(importData: ImportV3Blob): Promise<void> {
     ]);
 
     await Promise.all([
-      formsArray.length > 0
-        ? db.forms.bulkPut(formsArray.map(normalizeStudentForm))
-        : Promise.resolve(),
+      formsArray.length > 0 ? db.forms.bulkPut(formsArray) : Promise.resolve(),
       itemsSource
         ? db.items_inventory.bulkPut(
             Object.entries(itemsSource).map(([id, quantity]) => ({

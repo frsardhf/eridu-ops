@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FormRecord, StudentRecord } from '@/lib/db/database';
-import { saveStudents } from '../dbService';
+import { saveFormData, saveStudents } from '../dbService';
 import { initializeStudentFormData } from '../studentFormService';
 
 const storage = vi.hoisted(() => ({
@@ -83,5 +83,18 @@ describe('new-student ownership discovery', () => {
     await saveStudents([student(10098), student(10099)]);
     expect(storage.forms.get(10098)).toEqual({ studentId: 10098, isOwned: false });
     expect(storage.forms.has(10099)).toBe(false);
+  });
+});
+
+it('snapshots the record seen by the write transaction for form history', async () => {
+  storage.forms.set(1, { studentId: 1, isOwned: false });
+  storage.transaction.mockImplementationOnce(async (_mode, _table, write) => {
+    storage.forms.set(1, { studentId: 1, isOwned: false, planEnabled: true });
+    return (write as () => Promise<unknown>)();
+  });
+  expect(await saveFormData(1, { isOwned: true })).toEqual({
+    studentId: 1,
+    before: { studentId: 1, isOwned: false, planEnabled: true },
+    after: { studentId: 1, isOwned: true, planEnabled: true },
   });
 });

@@ -1,20 +1,10 @@
-// migration.ts - localStorage to IndexedDB migration utilities
-
-import { db } from '../db/database';
-import type {
-  StudentRecord,
-  ItemRecord,
-  EquipmentRecord,
-  FormRecord,
-  ItemsInventoryRecord,
-  EquipmentInventoryRecord,
-} from '../db/database';
+import { db, type EquipmentRecord, type ItemRecord, type StudentRecord } from '../db/database';
+import { decodeSavedStudentForms } from '../db/decodeSavedStudentForms';
 import type { SortOption, SortDirection } from '../../types/header';
-import { isMigrationCompleted, setMetadata } from '../services/dbService';
+import { isMigrationCompleted } from '../services/dbService';
 import { saveSettings, getSettings, DEFAULT_SETTINGS, type AppSettings } from './settingsStorage';
 import { normalizeTheme } from './themeUtils';
 
-// Legacy localStorage keys
 const LEGACY_KEYS = [
   'students',
   'resources',
@@ -28,57 +18,88 @@ const LEGACY_KEYS = [
   'sort-direction',
   'language',
   'forms_migration_version',
-];
+] as const;
 
-/**
- * Main migration function - migrates data from localStorage to IndexedDB
- * This runs once and marks itself as completed in IndexedDB metadata
- */
+type LegacyStorage = Map<(typeof LEGACY_KEYS)[number], string>;
+
+function readLegacyCollection<T extends object>(raw: string | undefined): Record<string, T> | T[] {
+  if (raw === undefined) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (
+    parsed === null ||
+    typeof parsed !== 'object' ||
+    Object.values(parsed).some(
+      (row) => row === null || typeof row !== 'object' || Array.isArray(row),
+    )
+  ) {
+    throw new Error('Invalid collection in legacy local storage.');
+  }
+  return parsed as Record<string, T> | T[];
+}
+
+function readLegacyInventory<T extends ItemRecord | EquipmentRecord>(raw: string | undefined) {
+  const collection = readLegacyCollection<T>(raw);
+  const catalog = Object.values(collection);
+  const inventory = Object.entries(collection).map(([key, item]) => {
+    const Id = Array.isArray(collection) ? item.Id : Number(key);
+    if (!Number.isSafeInteger(Id) || Id <= 0) throw new Error('Invalid legacy inventory ID.');
+    return { Id, QuantityOwned: item.QuantityOwned || 0 };
+  });
+  return { catalog, inventory };
+}
+
+/** Migrate the legacy snapshot once, keeping local storage until the new data is durable. */
 export async function migrateFromLocalStorageToIndexedDB(): Promise<boolean> {
   try {
-    const completed = await isMigrationCompleted();
-    if (completed) {
-      console.log('Migration already completed, skipping...');
-      return true;
+    if (await isMigrationCompleted()) return true;
+
+    const legacy: LegacyStorage = new Map();
+    for (const key of LEGACY_KEYS) {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) legacy.set(key, raw);
     }
 
-    console.log('Starting migration from localStorage to IndexedDB...');
+    const students = Object.values(readLegacyCollection<StudentRecord>(legacy.get('students')));
+    const items = readLegacyInventory<ItemRecord>(legacy.get('resources'));
+    const equipment = readLegacyInventory<EquipmentRecord>(legacy.get('equipments'));
+    const rawForms = legacy.get('forms');
+    const forms = decodeSavedStudentForms(
+      rawForms === undefined ? undefined : JSON.parse(rawForms),
+    );
 
-    const hasLegacyData = LEGACY_KEYS.some((key) => localStorage.getItem(key) !== null);
+    await db.transaction(
+      'rw',
+      [
+        db.students,
+        db.items,
+        db.equipment,
+        db.forms,
+        db.items_inventory,
+        db.equipment_inventory,
+        db.metadata,
+      ],
+      async () => {
+        if ((await db.metadata.get('migrationCompleted'))?.value === true) return;
+        if (students.length > 0) await db.students.bulkPut(students);
+        if (items.catalog.length > 0) await db.items.bulkPut(items.catalog);
+        if (equipment.catalog.length > 0) await db.equipment.bulkPut(equipment.catalog);
+        if (items.inventory.length > 0) await db.items_inventory.bulkPut(items.inventory);
+        if (equipment.inventory.length > 0)
+          await db.equipment_inventory.bulkPut(equipment.inventory);
+        if (forms.length > 0) await db.forms.bulkPut(forms);
+        if (legacy.size > 0) consolidateSettings(legacy);
+        await db.metadata.bulkPut([
+          { key: 'schemaVersion', value: 1 },
+          { key: 'dataSource', value: legacy.size > 0 ? 'migration' : 'api' },
+          { key: 'lastFetched', value: 0 },
+          { key: 'migrationCompleted', value: true },
+        ]);
+      },
+    );
 
-    if (!hasLegacyData) {
-      console.log('No legacy data found, marking as fresh install...');
-      await markMigrationComplete(true); // Mark as completed, will fetch from API
-      return true;
+    for (const [key, raw] of legacy) {
+      if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
     }
-
-    // Migrate students data
-    await migrateStudents();
-
-    // Migrate items (resources) inventory
-    await migrateResourceInventories();
-
-    // Migrate equipment inventory
-    await migrateEquipmentInventories();
-
-    // Migrate forms (user progression)
-    await migrateForms();
-
-    // Consolidate settings
-    consolidateSettings();
-
-    // Mark migration as complete with metadata
-    // Set dataSource='migration' and lastFetched=0 to force immediate refresh
-    await setMetadata('schemaVersion', 1);
-    await setMetadata('migrationCompleted', true);
-    await setMetadata('dataSource', 'migration');
-    await setMetadata('lastFetched', 0);
-
-    console.log('Migration completed successfully');
-
-    // Clean up legacy localStorage keys
-    cleanupLegacyStorage();
-
     return true;
   } catch (error) {
     console.error('Migration failed:', error);
@@ -86,191 +107,27 @@ export async function migrateFromLocalStorageToIndexedDB(): Promise<boolean> {
   }
 }
 
-/**
- * Mark migration as complete for fresh installs
- */
-async function markMigrationComplete(isFreshInstall: boolean): Promise<void> {
-  await setMetadata('schemaVersion', 1);
-  await setMetadata('migrationCompleted', true);
-
-  if (isFreshInstall) {
-    // Fresh install - will fetch from API
-    await setMetadata('dataSource', 'api');
-    await setMetadata('lastFetched', 0); // Force initial fetch
+/** Save legacy preferences only while the consolidated settings still have their defaults. */
+function consolidateSettings(legacy: LegacyStorage): void {
+  const existing = getSettings();
+  if (JSON.stringify(existing) !== JSON.stringify(DEFAULT_SETTINGS)) return;
+  const pinned = legacy.get('pinned-students');
+  const pinnedStudents: unknown = pinned === undefined ? [] : JSON.parse(pinned);
+  if (
+    !Array.isArray(pinnedStudents) ||
+    pinnedStudents.some((id) => typeof id !== 'string' && typeof id !== 'number')
+  ) {
+    throw new Error('Invalid pinned students in legacy local storage.');
   }
-}
-
-/**
- * Migrate students data from localStorage to IndexedDB
- */
-async function migrateStudents(): Promise<void> {
-  try {
-    const studentsJson = localStorage.getItem('students');
-    if (!studentsJson) {
-      console.log('No students data to migrate');
-      return;
-    }
-
-    const studentsData = JSON.parse(studentsJson);
-    const studentsArray: StudentRecord[] = Object.values(studentsData);
-
-    if (studentsArray.length > 0) {
-      await db.students.bulkPut(studentsArray);
-      console.log(`Migrated ${studentsArray.length} students`);
-    }
-  } catch (error) {
-    console.error('Error migrating students:', error);
-  }
-}
-
-/**
- * Migrate resource inventories from localStorage to IndexedDB
- */
-async function migrateResourceInventories(): Promise<void> {
-  try {
-    const resourcesJson = localStorage.getItem('resources');
-    if (!resourcesJson) {
-      console.log('No resources data to migrate');
-      return;
-    }
-
-    const resourcesData = JSON.parse(resourcesJson);
-    const inventories: ItemsInventoryRecord[] = Object.entries(resourcesData).map(([id, data]) => ({
-      Id: Number(id),
-      QuantityOwned: (data as { QuantityOwned?: number }).QuantityOwned || 0,
-    }));
-
-    if (inventories.length > 0) {
-      await db.items_inventory.bulkPut(inventories);
-      console.log(`Migrated ${inventories.length} resource inventories`);
-
-      // Also save full item data to items table
-      const items: ItemRecord[] = Object.values(resourcesData);
-      await db.items.bulkPut(items);
-      console.log(`Migrated ${items.length} items`);
-    }
-  } catch (error) {
-    console.error('Error migrating resources:', error);
-  }
-}
-
-/**
- * Migrate equipment inventories from localStorage to IndexedDB
- */
-async function migrateEquipmentInventories(): Promise<void> {
-  try {
-    const equipmentsJson = localStorage.getItem('equipments');
-    if (!equipmentsJson) {
-      console.log('No equipments data to migrate');
-      return;
-    }
-
-    const equipmentsData = JSON.parse(equipmentsJson);
-    const inventories: EquipmentInventoryRecord[] = Object.entries(equipmentsData).map(
-      ([id, data]) => ({
-        Id: Number(id),
-        QuantityOwned: (data as { QuantityOwned?: number }).QuantityOwned || 0,
-      }),
-    );
-
-    if (inventories.length > 0) {
-      await db.equipment_inventory.bulkPut(inventories);
-      console.log(`Migrated ${inventories.length} equipment inventories`);
-
-      // Also save full equipment data to equipment table
-      const equipment: EquipmentRecord[] = Object.values(equipmentsData);
-      await db.equipment.bulkPut(equipment);
-      console.log(`Migrated ${equipment.length} equipment items`);
-    }
-  } catch (error) {
-    console.error('Error migrating equipments:', error);
-  }
-}
-
-/**
- * Migrate forms (user progression) from localStorage to IndexedDB
- */
-async function migrateForms(): Promise<void> {
-  try {
-    const formsJson = localStorage.getItem('forms');
-    if (!formsJson) {
-      console.log('No forms data to migrate');
-      return;
-    }
-
-    const formsData = JSON.parse(formsJson);
-    const formsArray: FormRecord[] = Object.entries(formsData).map(([studentId, data]) => {
-      // Legacy forms keyed by `id`; strip it and re-key to studentId.
-      const { id, ...rest } = data as Record<string, unknown>;
-      return { studentId: Number(studentId), ...rest } as FormRecord;
-    });
-
-    if (formsArray.length > 0) {
-      await db.forms.bulkPut(formsArray);
-      console.log(`Migrated ${formsArray.length} student forms`);
-    }
-  } catch (error) {
-    console.error('Error migrating forms:', error);
-  }
-}
-
-/**
- * Consolidate scattered localStorage settings into single settings object
- */
-function consolidateSettings(): void {
-  try {
-    // Check if settings already exist (avoid overwriting)
-    const existingSettings = getSettings();
-
-    // Only migrate if settings don't exist or are defaults
-    const hasCustomSettings = JSON.stringify(existingSettings) !== JSON.stringify(DEFAULT_SETTINGS);
-
-    if (hasCustomSettings) {
-      console.log('Settings already exist, skipping consolidation');
-      return;
-    }
-
-    // Gather legacy settings
-    const theme = normalizeTheme(localStorage.getItem('theme') || 'dark');
-    const language = localStorage.getItem('language') || 'en';
-    const sortOption = localStorage.getItem('sort-option') || 'id';
-    const sortDirection = localStorage.getItem('sort-direction') || 'asc';
-    const pinnedStudentsJson = localStorage.getItem('pinned-students');
-    const pinnedStudents = pinnedStudentsJson ? JSON.parse(pinnedStudentsJson) : [];
-
-    const consolidatedSettings: AppSettings = {
-      theme,
-      language: language as AppSettings['language'],
-      sort: {
-        option: sortOption as SortOption,
-        direction: sortDirection as SortDirection,
-      },
-      pinnedStudents,
-      isPinnedMode: false,
-      bondsLayout: 'tabs',
-      inventoryLayout: 'paged',
-    };
-
-    saveSettings(consolidatedSettings);
-    console.log('Settings consolidated successfully');
-  } catch (error) {
-    console.error('Error consolidating settings:', error);
-  }
-}
-
-/**
- * Remove legacy localStorage keys after successful migration
- */
-function cleanupLegacyStorage(): void {
-  try {
-    console.log('Cleaning up legacy localStorage keys...');
-
-    LEGACY_KEYS.forEach((key) => {
-      localStorage.removeItem(key);
-    });
-
-    console.log('Legacy localStorage cleaned up');
-  } catch (error) {
-    console.error('Error cleaning up legacy storage:', error);
-  }
+  const settings: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    theme: normalizeTheme(legacy.get('theme') ?? 'dark'),
+    language: (legacy.get('language') ?? 'en') as AppSettings['language'],
+    sort: {
+      option: (legacy.get('sort-option') ?? 'id') as SortOption,
+      direction: (legacy.get('sort-direction') ?? 'asc') as SortDirection,
+    },
+    pinnedStudents: pinnedStudents.map(String),
+  };
+  if (!saveSettings(settings)) throw new Error('Could not save migrated preferences.');
 }

@@ -10,7 +10,7 @@ import { normalizeStudentForm } from '../db/normalizeStudentForm';
 const PLAN_HISTORY_LIMIT = 30;
 const PLAN_HISTORY_MERGE_WINDOW_MS = 5_000;
 
-function isSameValue(left: unknown, right: unknown): boolean {
+export function isSameValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) {
     return false;
@@ -100,17 +100,19 @@ export async function restorePlanHistoryChange(
   eventId: number,
   studentId: number,
 ): Promise<FormRecord | null> {
-  const event = await db.plan_history.get(eventId);
-  const historicalChange = event?.changes.find((change) => change.studentId === studentId);
-  if (!historicalChange) return null;
+  const change = await db.transaction('rw', [db.forms, db.plan_history], async () => {
+    const event = await db.plan_history.get(eventId);
+    const historicalChange = event?.changes.find((entry) => entry.studentId === studentId);
+    if (!historicalChange) return null;
 
-  const current = normalizeStudentForm((await db.forms.get(studentId)) ?? { studentId });
-  const restored = normalizeStudentForm(structuredClone(historicalChange.before));
-  if (isSameValue(current, restored)) return restored;
-
-  await db.forms.put(restored);
-  await recordPlanHistoryEvent('restore', [{ studentId, before: current, after: restored }]);
-  return restored;
+    const before = normalizeStudentForm((await db.forms.get(studentId)) ?? { studentId });
+    const after = normalizeStudentForm({ ...structuredClone(historicalChange.before), studentId });
+    if (!isSameValue(before, after)) await db.forms.put(after);
+    return { studentId, before, after };
+  });
+  if (!change) return null;
+  await recordPlanHistoryEvent('restore', [change]);
+  return change.after;
 }
 
 /** Removes recovery entries after a full data import replaces all forms. */

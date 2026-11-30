@@ -9,6 +9,7 @@ import type {
   ItemRecord,
   EquipmentRecord,
   FormRecord,
+  PlanHistoryChange,
   ItemsInventoryRecord,
   EquipmentInventoryRecord,
 } from '../db/database';
@@ -307,26 +308,23 @@ function sanitizeFormData(data: unknown): unknown {
  * (one persistence cycle, one writer). The transaction stays as a defensive
  * guard for any future caller that touches this row from a separate context.
  *
- * Returns the merged sanitized data on success for immediate store updates.
+ * Returns the actual before and after values for history and store updates.
  */
 export async function saveFormData(
   studentId: number,
   formData: Partial<FormRecord>,
-): Promise<FormRecord | null> {
+): Promise<PlanHistoryChange | null> {
   // Sanitize outside the transaction: pure CPU work, no DB I/O needed.
   const sanitizedFormData = sanitizeFormData(formData) as Partial<FormRecord>;
 
   return withQuotaRetry(
     () =>
       db.transaction('rw', db.forms, async () => {
-        const existing = await db.forms.get(studentId);
-        const merged = normalizeStudentForm({
-          studentId,
-          ...(existing ?? {}),
-          ...sanitizedFormData,
-        });
-        await db.forms.put(merged);
-        return merged;
+        const existing = (await db.forms.get(studentId)) ?? { studentId };
+        const before = normalizeStudentForm(existing);
+        const after = normalizeStudentForm({ ...before, ...sanitizedFormData, studentId });
+        await db.forms.put(after);
+        return { studentId, before, after };
       }),
     `Error saving form data for student ${studentId}`,
     null,
