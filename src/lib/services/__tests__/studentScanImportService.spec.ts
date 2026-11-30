@@ -369,7 +369,7 @@ describe('student scanner apply', () => {
       availability: {
         observedAt: new Date(LATE).toISOString(),
         unlockMystic: true,
-        fourthGear: 'equipped',
+        fieldObservedAt: { fourthGear: new Date(LATE).toISOString() },
       },
     });
     expect(saved).toMatchObject({
@@ -656,7 +656,77 @@ describe('student scanner apply', () => {
     const preview = await previewStudentScan(scan([row(10000, { gear_bond: 1 })]));
     const result = await applyStudentScan(preview, [10000]);
     expect(result.updatedRecords[10000].exclusiveGearLevel).toEqual({ current: 1, target: 2 });
+    expect(preview.students[0].review?.fields).toContainEqual({
+      field: 'gear4_state',
+      saved: 'available',
+      scanned: 'equipped',
+      target: null,
+      targetAfter: null,
+    });
+    expect(result.updatedRecords[10000].scanObservation?.availability).toEqual({
+      observedAt: new Date(LATE).toISOString(),
+      fieldObservedAt: { fourthGear: new Date(LATE).toISOString() },
+    });
+  });
+
+  it('retains equipped evidence when the tier is unread and clears it on a later explicit zero', async () => {
+    const preview = await previewStudentScan(
+      scan([row(10000, {}, { availability: { fourthGear: 'equipped' }, missing: ['gear_bond'] })]),
+    );
+    const result = await applyStudentScan(preview, [10000]);
+    expect(result.updatedRecords[10000].exclusiveGearLevel?.current).toBe(0);
     expect(result.updatedRecords[10000].scanObservation?.availability?.fourthGear).toBe('equipped');
+    const empty = await previewStudentScan(
+      scan([row(10000, { gear_bond: 0 }, { observedAt: LATER })]),
+    );
+    expect(empty.students[0].review?.fields).toContainEqual({
+      field: 'gear4_state',
+      saved: 'equipped',
+      scanned: 'empty',
+      target: null,
+      targetAfter: null,
+    });
+    await applyStudentScan(empty, [10000]);
+    expect(state.forms.get(10000)?.scanObservation?.availability?.fourthGear).toBeUndefined();
+  });
+
+  it('retains the freshness timestamp for a fourth gear state encoded only by the tier', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      exclusiveGearLevel: { current: 2, target: 2 },
+      scanObservation: {
+        observedAt: EARLY,
+        availability: { observedAt: LATER, fieldObservedAt: { fourthGear: LATER } },
+      },
+    });
+    await applyStudentScan(
+      await previewStudentScan(
+        scan([row(10000, { level: 90 }, { availability: { fourthGear: 'available' } })]),
+      ),
+      [10000],
+    );
+    expect(state.forms.get(10000)?.exclusiveGearLevel?.current).toBe(2);
+    expect(state.forms.get(10000)?.scanObservation?.availability).toEqual({
+      observedAt: LATER,
+      fieldObservedAt: { fourthGear: LATER },
+    });
+  });
+
+  it('absorbs a redundant equipped state from a legacy record without a false history delta', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      isOwned: true,
+      exclusiveGearLevel: { current: 2, target: 2 },
+      scanObservation: {
+        observedAt: EARLY,
+        availability: { observedAt: EARLY, fourthGear: 'equipped' },
+      },
+    });
+    const preview = await previewStudentScan(scan([row(10000, { gear_bond: 2 })]));
+    expect(preview.students[0].changes.map(({ field }) => field)).toEqual(['observedAt']);
+    await applyStudentScan(preview, [10000]);
+    expect(state.forms.get(10000)?.scanObservation?.availability?.fourthGear).toBeUndefined();
+    expect(state.history).not.toHaveBeenCalled();
   });
 
   it('applies selected rows only, and does not trust modified preview changes', async () => {

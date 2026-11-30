@@ -14,6 +14,7 @@ import {
 } from '../constants/gameConstants';
 import { buildDefaultFormData } from './studentFormService';
 import { recordPlanHistoryEvent } from './planHistoryService';
+import { resolveFourthGearState } from '../utils/studentAvailabilityUtils';
 import type { StudentProps } from '@/types/student';
 import { getEquipmentSlotUnlockLevel, type EquipmentType } from '@/types/gear';
 import type { PotentialType, SkillType } from '@/types/upgrade';
@@ -308,8 +309,6 @@ function parseObservation(
     observation.warnings.push(
       'Fourth gear tier and availability contradict each other; both were ignored.',
     );
-  } else if ((observation.values.gear_bond ?? 0) > 0) {
-    observation.availability.fourthGear = 'equipped';
   }
   return observation;
 }
@@ -425,22 +424,53 @@ function mergeObservation(observation: Observation, existing: FormRecord | undef
   const fieldObservedAt: NonNullable<Availability['fieldObservedAt']> = {};
   let availabilityUpdated = false;
   let gearBond = values.gear_bond;
+  const suppliedFourthGear = observation.availability.fourthGear;
+  const tierEstablishesState =
+    (gearBond ?? 0) > 0 ||
+    (gearBond === 0 &&
+      suppliedFourthGear === undefined &&
+      previousAvailability?.fourthGear === 'equipped');
+  const observedFourthGear = tierEstablishesState
+    ? resolveFourthGearState(suppliedFourthGear, gearBond)
+    : suppliedFourthGear;
   for (const [key, field] of AVAILABILITY_FIELDS) {
-    const value = observation.availability[key];
-    const previousTime =
-      previousAvailability?.[key] === undefined
-        ? null
-        : timestamp(previousAvailability.fieldObservedAt?.[key] ?? previousAvailability.observedAt);
+    const previousValue = previousAvailability?.[key];
+    const value = key === 'fourthGear' ? observedFourthGear : observation.availability[key];
+    const previousTime = timestamp(
+      previousAvailability?.fieldObservedAt?.[key] ??
+        (previousValue === undefined ? undefined : previousAvailability?.observedAt),
+    );
     if (value === undefined || (previousTime !== null && observedAt <= previousTime)) {
-      if (previousTime !== null && previousTime !== availability.observedAt)
+      if (
+        previousTime !== null &&
+        (previousValue === undefined || previousTime !== availability.observedAt)
+      ) {
         fieldObservedAt[key] = previousTime;
+      }
       continue;
     }
     availabilityUpdated = true;
-    change(field, previousAvailability?.[key], value);
+    if (key === 'fourthGear') {
+      change(
+        field,
+        resolveFourthGearState(
+          previousAvailability?.fourthGear,
+          existing?.exclusiveGearLevel?.current,
+        ),
+        value,
+      );
+      if (tierEstablishesState) {
+        // Keep freshness even when the tier supplies the state without a second saved marker.
+        delete availability.fourthGear;
+        fieldObservedAt.fourthGear = observedAt;
+        continue;
+      }
+      if (value === 'empty' || value === 'available') gearBond = 0;
+    } else {
+      change(field, previousValue, value);
+    }
     Object.assign(availability, { [key]: value });
     if (observedAt !== availability.observedAt) fieldObservedAt[key] = observedAt;
-    if (key === 'fourthGear' && (value === 'empty' || value === 'available')) gearBond = 0;
   }
   if (availabilityUpdated) {
     if (Object.keys(fieldObservedAt).length > 0) availability.fieldObservedAt = fieldObservedAt;
@@ -486,7 +516,12 @@ function getReviewValues(student: StudentProps, record?: FormRecord) {
         getRecordedExclusiveWeaponLevel(record) ??
         (grade !== undefined && grade <= WEAPON_STAR_THRESHOLD ? 0 : undefined),
     },
-    gear4_state: { current: availability?.fourthGear },
+    gear4_state: {
+      current: resolveFourthGearState(
+        availability?.fourthGear,
+        record?.exclusiveGearLevel?.current,
+      ),
+    },
     mystic_marker: { current: availability?.unlockMystic },
     observedAt: { current: record?.scanObservation?.observedAt },
   };
@@ -583,6 +618,8 @@ function withoutObservationTimes(record: FormRecord): FormRecord {
           fieldObservedAt: _fieldTimes,
           ...value
         } = availability;
+        if (value.fourthGear === 'equipped' && (record.exclusiveGearLevel?.current ?? 0) > 0)
+          delete value.fourthGear;
         return value;
       })()
     : undefined;

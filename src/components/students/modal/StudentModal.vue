@@ -717,7 +717,7 @@ watch(
                       :current-level="characterLevels.current"
                       :max-unlockable-gear-tier="maxUnlockableGearTier"
                       :is-exclusive-gear-upcoming="isExclusiveGearUpcoming"
-                      :fourth-gear-ready="scanAvailability?.fourthGear === 'available'"
+                      :scan-availability="scanAvailability"
                     />
                   </div>
                 </template>

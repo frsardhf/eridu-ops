@@ -10,6 +10,17 @@ export type StudentScanAvailabilityData = NonNullable<
   FormRecord['scanObservation']
 >['availability'];
 
+type FourthGearState = NonNullable<NonNullable<StudentScanAvailabilityData>['fourthGear']>;
+
+/** A positive tier establishes equipped status. An observed equipped marker may have no readable tier. */
+export function resolveFourthGearState(
+  observed: FourthGearState | undefined,
+  currentTier?: number,
+): FourthGearState | undefined {
+  if ((currentTier ?? 0) > 0) return 'equipped';
+  return observed ?? (currentTier === 0 ? 'empty' : undefined);
+}
+
 export function isScanUpgradeReady(
   upgrade: StudentScanUpgrade,
   availability: StudentScanAvailabilityData,
@@ -17,7 +28,7 @@ export function isScanUpgradeReady(
 ): boolean {
   return upgrade === 'unlockMystic'
     ? availability?.unlockMystic === true
-    : availability?.fourthGear === 'available' && !currentFourthGearTier;
+    : resolveFourthGearState(availability?.fourthGear, currentFourthGearTier) === 'available';
 }
 
 export function getStudentAvailability(student: Pick<StudentProps, 'IsLimited'>): number {

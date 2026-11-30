@@ -7,6 +7,10 @@ import {
 } from '@/composables/useStudentGearDisplay';
 import { $t } from '@/locales';
 import { getEquipmentSlotUnlockLevel } from '@/types/gear';
+import {
+  resolveFourthGearState,
+  type StudentScanAvailabilityData,
+} from '@/lib/utils/studentAvailabilityUtils';
 import type { EquipmentLevels, GradeLevels, ExclusiveGearLevel } from '@/types/gear';
 import { StudentProps } from '@/types/student';
 
@@ -19,7 +23,7 @@ const props = defineProps<{
   currentLevel: number;
   maxUnlockableGearTier: number;
   isExclusiveGearUpcoming: boolean;
-  fourthGearReady: boolean;
+  scanAvailability?: StudentScanAvailabilityData;
 }>();
 
 const {
@@ -32,6 +36,13 @@ const {
   toRef(() => props.gradeLevels),
   toRef(() => props.equipmentLevels),
   toRef(() => props.exclusiveGearLevel),
+);
+const exclusiveGear = computed(getExclusiveGearDisplay);
+const fourthGearState = computed(() =>
+  resolveFourthGearState(props.scanAvailability?.fourthGear, exclusiveGear.value.current),
+);
+const equippedWithoutTier = computed(
+  () => fourthGearState.value === 'equipped' && exclusiveGear.value.current === 0,
 );
 const slots = computed(() =>
   (props.student.Equipment ?? []).map((type, index) => {
@@ -120,19 +131,31 @@ const slots = computed(() =>
           <div
             class="tier-indicator"
             :class="{ 'placeholder-tier': !hasExclusiveGear }"
-            :title="isExclusiveGearUpcoming ? $t('server.upcoming') : undefined"
+            :title="
+              isExclusiveGearUpcoming
+                ? $t('server.upcoming')
+                : equippedWithoutTier
+                  ? $t('studentScan.unread')
+                  : undefined
+            "
           >
             <template v-if="!hasExclusiveGear">
               {{ $t('empty') }}
             </template>
             <template v-else>
               {{
-                getExclusiveGearDisplay().current > 0
-                  ? `${$t('tier')}${getExclusiveGearDisplay().current}`
-                  : $t(maxUnlockableGearTier > 0 || fourthGearReady ? 'empty' : 'locked')
+                exclusiveGear.current > 0
+                  ? `${$t('tier')}${exclusiveGear.current}`
+                  : equippedWithoutTier
+                    ? $t('studentScan.gearStates.equipped')
+                    : $t(
+                        maxUnlockableGearTier > 0 || fourthGearState === 'available'
+                          ? 'empty'
+                          : 'locked',
+                      )
               }}
-              <span class="tier-target" v-if="!getExclusiveGearDisplay().isSame">
-                → {{ $t('tier') }}{{ getExclusiveGearDisplay().target }}
+              <span class="tier-target" v-if="!exclusiveGear.isSame">
+                → {{ $t('tier') }}{{ exclusiveGear.target }}
               </span>
             </template>
           </div>
