@@ -51,6 +51,10 @@ import {
   WEAPON_STAR_THRESHOLD as GRADE_THRESHOLD,
 } from '@/lib/constants/gameConstants';
 
+export interface UpgradeConsumptionPlan extends UpgradePreview {
+  deductions: { items: Record<number, number>; equipment: Record<number, number> };
+}
+
 type ApplyUpgradeProps = {
   student: StudentProps;
   characterLevels: CharacterLevels;
@@ -111,8 +115,12 @@ export function computeUpgradePreview(
     itemFormData: Record<string, number>;
     equipmentFormData: Record<string, number>;
   },
-): UpgradePreview {
+): UpgradeConsumptionPlan {
   const student = state.student;
+  const deductions: UpgradeConsumptionPlan['deductions'] = { items: {}, equipment: {} };
+  function reserve(kind: keyof typeof deductions, id: number, quantity: number) {
+    deductions[kind][id] = (deductions[kind][id] ?? 0) + quantity;
+  }
   const insufficientList: string[] = [];
 
   const raw: Material[] = [];
@@ -167,6 +175,7 @@ export function computeUpgradePreview(
         ? (equipmentAllocation.normalUsedById.get(id) ?? 0)
         : m.materialQuantity;
     if (needed <= 0) continue;
+    reserve(m.type === 'equipments' ? 'equipment' : 'items', id, needed);
     const owned =
       m.type === 'equipments' ? (state.equipmentFormData[id] ?? 0) : (state.itemFormData[id] ?? 0);
     result.push({
@@ -179,6 +188,7 @@ export function computeUpgradePreview(
   }
 
   for (const [generalId, needed] of equipmentAllocation.generalUsedById) {
+    reserve('equipment', generalId, needed);
     const material = getEquipmentDataByIdSync(generalId);
     if (!material) continue;
     const owned = state.equipmentFormData[generalId] ?? 0;
@@ -191,13 +201,16 @@ export function computeUpgradePreview(
       state.characterLevels.target,
     );
     if (cost > 0) {
-      const charItems = getCharXpItems((id) => state.itemFormData[id] ?? 0);
+      const charItems = getCharXpItems((id) =>
+        Math.max(0, (state.itemFormData[id] ?? 0) - (deductions.items[id] ?? 0)),
+      );
       if (charItems.reduce((sum, item) => sum + item.owned * item.xpValue, 0) < cost) {
         insufficientList.push($t('activityReport'));
       }
       const consumed = simulateXpDeduction(cost, charItems);
       charItems.forEach((item, i) => {
         if (consumed[i] <= 0) return;
+        reserve('items', item.id, consumed[i]);
         const mat = getResourceDataByIdSync(item.id);
         if (!mat) return;
         result.push({
@@ -214,13 +227,16 @@ export function computeUpgradePreview(
   if (selectedIds.includes('equipment')) {
     const cost = computeEquipmentXpCost(state.equipmentLevels);
     if (cost > 0) {
-      const equipItems = getEquipXpItems((id) => state.equipmentFormData[id] ?? 0);
+      const equipItems = getEquipXpItems((id) =>
+        Math.max(0, (state.equipmentFormData[id] ?? 0) - (deductions.equipment[id] ?? 0)),
+      );
       if (equipItems.reduce((sum, item) => sum + item.owned * item.xpValue, 0) < cost) {
         insufficientList.push($t('equipmentXp'));
       }
       const consumed = simulateXpDeduction(cost, equipItems);
       equipItems.forEach((item, i) => {
         if (consumed[i] <= 0) return;
+        reserve('equipment', item.id, consumed[i]);
         const mat = getEquipmentDataByIdSync(item.id);
         if (!mat) return;
         result.push({
@@ -241,7 +257,7 @@ export function computeUpgradePreview(
     ),
   );
 
-  return { items: result, insufficientList };
+  return { items: result, insufficientList, deductions };
 }
 
 export function useApplyUpgrade(props: ApplyUpgradeProps) {

@@ -302,7 +302,7 @@ export function computeEquipmentXpCost(equipmentLevels: EquipmentLevels): number
 
 /**
  * XP Ball items (IDs 4 -> 1) sorted descending by LevelUpFeedExp,
- * each carrying its current owned count: ready for deductXpItems.
+ * each carrying its current owned count: used to plan XP consumption.
  * @param getOwned  Returns how many of a given item ID the player owns.
  */
 export function getEquipXpItems(

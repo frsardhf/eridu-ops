@@ -6,6 +6,7 @@ import { useTooltip } from '@/composables/useTooltip';
 import {
   computeUpgradePreview,
   getUpgradeRequirementMessages,
+  type UpgradeConsumptionPlan,
 } from '@/composables/useApplyUpgrade';
 import { $t } from '@/locales';
 import { studentDataStore } from '@/lib/stores/studentStore';
@@ -17,6 +18,12 @@ import { useStudentData } from '@/lib/hooks/useStudentData';
 import { useBondsTracked } from '@/lib/hooks/useBondsTracked';
 import { useAnalytics } from '@/lib/hooks/useAnalytics';
 import { initializeStudentFormData } from '@/lib/services/studentFormService';
+import {
+  applyStudentUpgrade,
+  type UpgradeProgressPatch,
+} from '@/lib/services/studentUpgradeService';
+import { getFormData } from '@/lib/services/dbService';
+import { initializeAllCaches } from '@/lib/stores/resourceCacheStore';
 import { setStudentDataDirect } from '@/lib/stores/studentStore';
 import {
   hasLinkedPartner,
@@ -42,24 +49,9 @@ import ModalHeader from '@/components/students/modal/ModalHeader.vue';
 import StudentStrip from '@/components/shared/StudentStrip.vue';
 import { ModalOriginRect } from '@/types/modal';
 import { StudentProps } from '@/types/student';
-import {
-  SkillType,
-  PotentialType,
-  Material,
-  UpgradePreview,
-  type SectionId,
-} from '@/types/upgrade';
-import type { EquipmentType } from '@/types/gear';
-import { computeCharacterXpCost, getCharXpItems } from '@/lib/utils/upgradeMaterialUtils';
-import {
-  computeEquipmentXpCost,
-  getEquipXpItems,
-  getElephsForGrade,
-} from '@/lib/utils/gearMaterialUtils';
-import { deductXpItems } from '@/lib/utils/upgradeUtils';
-import { allocateEquipmentBlueprints } from '@/lib/utils/equipmentBlueprintUtils';
+import type { SectionId } from '@/types/upgrade';
+import { getElephsForGrade } from '@/lib/utils/gearMaterialUtils';
 import { getStudentPortraitUrl, getBackgroundUrl } from '@/lib/utils/iconUtils';
-import { getAllEquipmentFromCache } from '@/lib/stores/resourceCacheStore';
 import '@/styles/studentModal.css';
 import '@/styles/tooltip.css';
 
@@ -105,6 +97,8 @@ const activeTabTransitionKey = computed(() => activeTab.value);
 
 const isInventoryOpen = ref(false);
 const showApplyModal = ref(false);
+const isApplyingUpgrade = ref(false);
+const applyUpgradeError = ref('');
 const isPersistingNavigation = ref(false);
 const isSavingStatus = ref(false);
 
@@ -244,7 +238,7 @@ function preloadStudentImages(s: StudentProps) {
 }
 
 async function flushPendingStudentChanges(): Promise<boolean> {
-  if (isPersistingNavigation.value) return false;
+  if (isPersistingNavigation.value || isApplyingUpgrade.value) return false;
 
   isPersistingNavigation.value = true;
   try {
@@ -305,18 +299,10 @@ function handleStyleToggle() {
 
 // --- Apply Upgrade ---
 
-function getCurrentEquipmentResources() {
-  const resources = getAllEquipmentFromCache();
-  return Object.fromEntries(
-    Object.entries(resources).map(([id, resource]) => [
-      id,
-      { ...resource, QuantityOwned: equipmentFormData.value[Number(id)] ?? 0 },
-    ]),
-  );
-}
-
-function computePreview(selectedIds: SectionId[]): UpgradePreview {
-  if (!displayedStudent.value) return { items: [], insufficientList: [] };
+function computePreview(selectedIds: SectionId[]): UpgradeConsumptionPlan {
+  if (!displayedStudent.value) {
+    return { items: [], insufficientList: [], deductions: { items: {}, equipment: {} } };
+  }
   return computeUpgradePreview(selectedIds, {
     student: displayedStudent.value,
     characterLevels: characterLevels.value,
@@ -341,37 +327,42 @@ const hasAnyPendingUpgrade = computed(() => {
   return false;
 });
 
-function applyMaterialDelta(snapshot: Material[], afterMap: Map<number, number>) {
-  const deltas: Material[] = [];
-  for (const mat of snapshot) {
-    const deducted = mat.materialQuantity - (afterMap.get(mat.material.Id) ?? 0);
-    if (deducted <= 0) continue;
-    deltas.push({ ...mat, materialQuantity: deducted });
-  }
-
-  const equipmentAllocation = allocateEquipmentBlueprints(deltas, getCurrentEquipmentResources());
-  for (const mat of deltas) {
-    const id = mat.material.Id;
-    if (mat.type === 'equipments') {
-      const deducted = equipmentAllocation.normalUsedById.get(id) ?? 0;
-      equipmentFormData.value[id] = Math.max(0, (equipmentFormData.value[id] ?? 0) - deducted);
-    } else {
-      const deducted = mat.materialQuantity;
-      itemFormData.value[id] = Math.max(0, (itemFormData.value[id] ?? 0) - deducted);
-    }
-  }
-
-  for (const [generalId, deducted] of equipmentAllocation.generalUsedById) {
-    equipmentFormData.value[generalId] = Math.max(
-      0,
-      (equipmentFormData.value[generalId] ?? 0) - deducted,
-    );
-  }
+function reachTarget<T extends { current?: number; target?: number }>(levels: T): T {
+  const { current, target } = levels;
+  return {
+    ...levels,
+    current: target !== undefined && target > (current ?? 0) ? target : current,
+  };
 }
 
-function doApplyUpgrade(selectedIds: SectionId[]) {
+function reachTargets<T extends Record<string, { current?: number; target?: number } | undefined>>(
+  levels: T,
+): T {
+  return Object.fromEntries(
+    Object.entries(levels).map(([key, pair]) => [key, pair && reachTarget(pair)]),
+  ) as T;
+}
+
+function openApplyUpgrade() {
+  applyUpgradeError.value = '';
+  showApplyModal.value = true;
+}
+
+function closeApplyUpgrade() {
+  if (!isApplyingUpgrade.value) showApplyModal.value = false;
+}
+
+async function doApplyUpgrade(selectedIds: SectionId[], plan: UpgradeConsumptionPlan) {
   const student = displayedStudent.value;
-  if (!student || !isOwned.value || !selectedIds.length) return;
+  if (
+    !student ||
+    !isOwned.value ||
+    !selectedIds.length ||
+    isApplyingUpgrade.value ||
+    isPersistingNavigation.value
+  )
+    return;
+
   const requirements = getUpgradeRequirementMessages(selectedIds, {
     student,
     characterLevels: characterLevels.value,
@@ -380,83 +371,46 @@ function doApplyUpgrade(selectedIds: SectionId[]) {
     maxUnlockableGearTier: maxUnlockableGearTier.value,
     isExclusiveGearUpcoming: isExclusiveGearUpcoming.value,
   });
-  if (requirements.length || computePreview(selectedIds).insufficientList.length) return;
+  if (requirements.length || plan.insufficientList.length) return;
 
-  // 0. Snapshot XP costs BEFORE levels change (step 2 sets current = target)
-  const charXpCost = selectedIds.includes('level')
-    ? computeCharacterXpCost(characterLevels.value.current, characterLevels.value.target)
-    : 0;
-  const equipXpCost = selectedIds.includes('equipment')
-    ? computeEquipmentXpCost(equipmentLevels.value)
-    : 0;
+  const progress: UpgradeProgressPatch = {};
+  if (selectedIds.includes('level')) progress.characterLevels = reachTarget(characterLevels.value);
+  if (selectedIds.includes('skills')) progress.skillLevels = reachTargets(skillLevels.value);
+  if (selectedIds.includes('potential'))
+    progress.potentialLevels = reachTargets(potentialLevels.value);
+  if (selectedIds.includes('equipment'))
+    progress.equipmentLevels = reachTargets(equipmentLevels.value);
+  if (selectedIds.includes('grade')) progress.gradeLevels = reachTarget(gradeLevels.value);
+  if (selectedIds.includes('exclusive'))
+    progress.exclusiveGearLevel = reachTarget(exclusiveGearLevel.value);
 
-  // 1. Snapshot materials BEFORE applying level changes
-  const beforeUpgrade = [...allMaterialsNeeded.value];
-  const beforeGear = [...equipmentMaterialsNeeded.value];
-
-  // 2. Apply: set current = target for each selected section
-  if (selectedIds.includes('level')) {
-    characterLevels.value.current = characterLevels.value.target;
+  const studentId = getPrimaryStudentId(student.Id);
+  isApplyingUpgrade.value = true;
+  applyUpgradeError.value = '';
+  try {
+    await Promise.all([saveBeforeClose(), flushPendingItems(), flushPendingEquipments()]);
+    const expected = studentDataStore.value[studentId];
+    const saved = expected && (await applyStudentUpgrade(expected, progress, plan.deductions));
+    if (saved) {
+      setStudentDataDirect(studentId, saved);
+      showApplyModal.value = false;
+      track({ name: 'workflow_completed', feature: 'apply_upgrade', action: 'applied' });
+    } else {
+      const latest = await getFormData(studentId);
+      if (latest) setStudentDataDirect(studentId, latest);
+      await initializeAllCaches();
+      applyUpgradeError.value = $t('upgradePlanChanged');
+    }
+    if (displayedStudent.value?.Id === student.Id) {
+      await Promise.all([loadFormData(), loadItems(), loadEquipments()]);
+    }
+  } catch (error) {
+    console.error('Failed to apply student upgrade:', error);
+    applyUpgradeError.value = $t('saveChangesFailed');
+    if (!showApplyModal.value) window.alert(applyUpgradeError.value);
+  } finally {
+    isApplyingUpgrade.value = false;
   }
-  if (selectedIds.includes('skills')) {
-    Object.keys(skillLevels.value).forEach((t) => {
-      const sk = skillLevels.value[t as SkillType];
-      if (sk) sk.current = sk.target;
-    });
-  }
-  if (selectedIds.includes('potential')) {
-    Object.keys(potentialLevels.value).forEach((t) => {
-      const pt = potentialLevels.value[t as PotentialType];
-      if (pt) pt.current = pt.target;
-    });
-  }
-  if (selectedIds.includes('equipment')) {
-    Object.keys(equipmentLevels.value).forEach((t) => {
-      const eq = equipmentLevels.value[t as EquipmentType];
-      if (eq) eq.current = eq.target;
-    });
-  }
-  if (selectedIds.includes('grade')) {
-    gradeLevels.value.current = gradeLevels.value.target;
-  }
-  if (selectedIds.includes('exclusive') && exclusiveGearLevel.value.current !== undefined) {
-    exclusiveGearLevel.value.current = exclusiveGearLevel.value.target ?? 0;
-  }
-
-  // 3. Read materials AFTER (computed reacts synchronously on next read)
-  const afterUpgrade = new Map(
-    allMaterialsNeeded.value.map((m) => [m.material.Id, m.materialQuantity]),
-  );
-  const afterGear = new Map(
-    equipmentMaterialsNeeded.value.map((m) => [m.material.Id, m.materialQuantity]),
-  );
-
-  // 4. Deduct the delta from inventory (watchers auto-persist to IndexedDB)
-  applyMaterialDelta(beforeUpgrade, afterUpgrade);
-  applyMaterialDelta(beforeGear, afterGear);
-
-  // 5. Deduct EXP items (greedy coin-change, highest-value first)
-  if (charXpCost > 0) {
-    deductXpItems(
-      charXpCost,
-      getCharXpItems((id) => itemFormData.value[id] ?? 0),
-      (id, qty) => {
-        itemFormData.value[id] = qty;
-      },
-    );
-  }
-  if (equipXpCost > 0) {
-    deductXpItems(
-      equipXpCost,
-      getEquipXpItems((id) => equipmentFormData.value[id] ?? 0),
-      (id, qty) => {
-        equipmentFormData.value[id] = qty;
-      },
-    );
-  }
-
-  showApplyModal.value = false;
-  track({ name: 'workflow_completed', feature: 'apply_upgrade', action: 'applied' });
 }
 
 // --- Tab & ownership management ---
@@ -528,7 +482,7 @@ function handleKeyDown(event: KeyboardEvent) {
   // If apply modal is open, Escape closes it first
   if (showApplyModal.value) {
     if (event.key === 'Escape') {
-      showApplyModal.value = false;
+      closeApplyUpgrade();
       event.preventDefault();
     }
     return;
@@ -680,7 +634,7 @@ watch(
                   class="apply-upgrade-btn"
                   type="button"
                   :disabled="!hasAnyPendingUpgrade"
-                  @click="showApplyModal = true"
+                  @click="openApplyUpgrade"
                 >
                   {{ $t('applyUpgrade') }}
                 </button>
@@ -884,8 +838,10 @@ watch(
       :max-unlockable-gear-tier="maxUnlockableGearTier"
       :is-exclusive-gear-upcoming="isExclusiveGearUpcoming"
       :compute-preview="computePreview"
+      :is-applying="isApplyingUpgrade"
+      :error-message="applyUpgradeError"
       @apply="doApplyUpgrade"
-      @close="showApplyModal = false"
+      @close="closeApplyUpgrade"
     />
     <Teleport to="body">
       <div

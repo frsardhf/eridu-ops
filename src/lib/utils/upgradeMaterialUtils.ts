@@ -68,7 +68,7 @@ export function computeCharacterXpCost(current: number, target: number): number 
 
 /**
  * Activity Report items (IDs 13 -> 10) sorted descending by ExpValue,
- * each carrying its current owned count: ready for deductXpItems.
+ * each carrying its current owned count: used to plan XP consumption.
  * @param getOwned  Returns how many of a given item ID the player owns.
  */
 export function getCharXpItems(

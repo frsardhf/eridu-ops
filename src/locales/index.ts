@@ -509,6 +509,7 @@ const en = {
   allMaterialsAvailable: 'You have all the materials you need! ✓',
   noResourcesNeeded: 'No resources needed',
   noPendingUpgrades: 'No pending upgrades.',
+  upgradePlanChanged: 'Progress or inventory changed. Review the updated upgrade and try again.',
   noMaterialsToConsume: 'No materials to consume.',
   confirmApplyUpgrade: 'Confirm Apply Upgrade',
   progression: 'Progression',
@@ -1636,6 +1637,8 @@ const jp: TranslationTree = {
   allMaterialsAvailable: '必要な素材はすべて揃っています! ✓',
   noResourcesNeeded: 'アップグレードに必要な素材はありません',
   noPendingUpgrades: '保留中のアップグレードはありません。',
+  upgradePlanChanged:
+    '育成状況または所持数が変わりました。更新された内容を確認してから再試行してください。',
   noMaterialsToConsume: '消費する素材はありません。',
   confirmApplyUpgrade: 'アップグレードの確認',
   progression: '育成状況',
@@ -2754,6 +2757,8 @@ const kr: TranslationTree = {
   allMaterialsAvailable: '필요한 재료를 모두 보유하고 있습니다! ✓',
   noResourcesNeeded: '필요한 재료가 없습니다',
   noPendingUpgrades: '대기 중인 강화가 없습니다.',
+  upgradePlanChanged:
+    '육성 상태 또는 보유 수량이 변경되었습니다. 갱신된 강화 내용을 확인하고 다시 시도하세요.',
   noMaterialsToConsume: '소비할 재료가 없습니다.',
   confirmApplyUpgrade: '강화 적용 확인',
   progression: '육성 현황',

@@ -7,11 +7,14 @@ import {
   CharacterLevels,
   SectionId,
   MaterialPreviewItem,
-  UpgradePreview,
 } from '@/types/upgrade';
 import type { EquipmentLevels, GradeLevels, ExclusiveGearLevel } from '@/types/gear';
 import { StudentProps } from '@/types/student';
-import { getUpgradeRequirementMessages, useApplyUpgrade } from '@/composables/useApplyUpgrade';
+import {
+  getUpgradeRequirementMessages,
+  useApplyUpgrade,
+  type UpgradeConsumptionPlan,
+} from '@/composables/useApplyUpgrade';
 import { getItemIconUrl } from '@/lib/utils/iconUtils';
 import { formatLargeNumber, isExpBall } from '@/lib/utils/materialUtils';
 import '@/styles/resourceDisplay.css';
@@ -27,11 +30,13 @@ const props = defineProps<{
   exclusiveGearLevel: ExclusiveGearLevel;
   maxUnlockableGearTier?: number;
   isExclusiveGearUpcoming?: boolean;
-  computePreview: (ids: SectionId[]) => UpgradePreview;
+  computePreview: (ids: SectionId[]) => UpgradeConsumptionPlan;
+  isApplying?: boolean;
+  errorMessage?: string;
 }>();
 
 const emit = defineEmits<{
-  (e: 'apply', selectedIds: SectionId[]): void;
+  (e: 'apply', selectedIds: SectionId[], plan: UpgradeConsumptionPlan): void;
   (e: 'close'): void;
 }>();
 
@@ -93,6 +98,7 @@ const upgradeRequirements = computed(() =>
 );
 const canApply = computed(
   () =>
+    !props.isApplying &&
     selectedIds.value.size > 0 &&
     hasSufficientMaterials.value &&
     upgradeRequirements.value.length === 0,
@@ -100,7 +106,7 @@ const canApply = computed(
 
 function handleApply() {
   if (!canApply.value) return;
-  emit('apply', Array.from(selectedIds.value));
+  emit('apply', Array.from(selectedIds.value), preview.value);
 }
 
 function getIconUrl(item: MaterialPreviewItem): string {
@@ -142,6 +148,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
             <input
               id="pill-select-all"
               type="checkbox"
+              :disabled="isApplying"
               :checked="allSelected"
               :indeterminate="!allSelected && selectedIds.size > 0"
               @change="toggleSelectAll"
@@ -169,6 +176,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
               <input
                 id="pill-level"
                 type="checkbox"
+                :disabled="isApplying"
                 :checked="selectedIds.has('level')"
                 @change="toggleSection('level')"
               />
@@ -184,6 +192,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
               <input
                 id="pill-grade"
                 type="checkbox"
+                :disabled="isApplying"
                 :checked="selectedIds.has('grade')"
                 @change="toggleSection('grade')"
               />
@@ -219,6 +228,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
               <input
                 id="pill-exclusive"
                 type="checkbox"
+                :disabled="isApplying"
                 :checked="selectedIds.has('exclusive')"
                 @change="toggleSection('exclusive')"
               />
@@ -244,6 +254,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
               <input
                 id="pill-skills"
                 type="checkbox"
+                :disabled="isApplying"
                 :checked="selectedIds.has('skills')"
                 @change="toggleSection('skills')"
               />
@@ -262,6 +273,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
               <input
                 id="pill-potential"
                 type="checkbox"
+                :disabled="isApplying"
                 :checked="selectedIds.has('potential')"
                 @change="toggleSection('potential')"
               />
@@ -280,6 +292,7 @@ function getIconUrl(item: MaterialPreviewItem): string {
               <input
                 id="pill-equipment"
                 type="checkbox"
+                :disabled="isApplying"
                 :checked="selectedIds.has('equipment')"
                 @change="toggleSection('equipment')"
               />
@@ -359,14 +372,21 @@ function getIconUrl(item: MaterialPreviewItem): string {
         </div>
 
         <!-- Footer -->
+        <p v-if="errorMessage" class="upgrade-apply-error" role="alert">{{ errorMessage }}</p>
         <div class="upgrade-footer">
-          <button class="modal-btn modal-btn-cancel" type="button" @click="emit('close')">
+          <button
+            class="modal-btn modal-btn-cancel"
+            type="button"
+            :disabled="isApplying"
+            @click="emit('close')"
+          >
             {{ $t('cancel') }}
           </button>
           <button
             class="modal-btn modal-btn-primary"
             type="button"
             :disabled="!canApply"
+            :aria-busy="isApplying"
             @click="handleApply"
           >
             {{ $t('apply') }}
@@ -378,6 +398,11 @@ function getIconUrl(item: MaterialPreviewItem): string {
 </template>
 
 <style scoped>
+.upgrade-apply-error {
+  margin: 0;
+  text-align: center;
+  color: var(--text-primary);
+}
 .upgrade-backdrop {
   position: fixed;
   inset: 0;

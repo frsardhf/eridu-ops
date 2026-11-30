@@ -91,53 +91,9 @@ export function formatValueWithTarget(currentValue: number, targetValue: number)
 }
 
 /**
- * Greedily deduct inventory items to cover an XP cost (Greedy Coin Change).
- *
- * Phase 1: floor-deduct highest-value items first: never over-spends a
- *          high-value item when lower-value items can cover the remainder.
- * Phase 2: if a fractional remainder persists, consume one more of the
- *          smallest available item (minimum waste, one-item ceiling step).
- *
- * Items must be sorted descending by xpValue.
- * Inventory floors at 0 when the player has fewer items than needed.
- */
-export function deductXpItems(
-  xpNeeded: number,
-  items: Array<{ id: number; xpValue: number; owned: number }>,
-  setOwned: (id: number, qty: number) => void,
-): void {
-  if (xpNeeded <= 0) return;
-  let remaining = xpNeeded;
-  const remainingOwned = items.map((item) => item.owned);
-
-  // Phase 1: floor-deduct highest-value items first
-  for (let i = 0; i < items.length; i++) {
-    if (remaining <= 0) break;
-    const item = items[i];
-    if (remainingOwned[i] <= 0 || item.xpValue <= 0) continue;
-    const toUse = Math.min(remainingOwned[i], Math.floor(remaining / item.xpValue));
-    if (toUse > 0) {
-      remainingOwned[i] -= toUse;
-      setOwned(item.id, remainingOwned[i]);
-      remaining -= toUse * item.xpValue;
-    }
-  }
-
-  // Phase 2: cover fractional remainder with one more of the smallest available item
-  if (remaining > 0) {
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (remainingOwned[i] > 0 && items[i].xpValue > 0) {
-        setOwned(items[i].id, remainingOwned[i] - 1);
-        break;
-      }
-    }
-  }
-}
-
-/**
- * Dry-run of the greedy XP deduction: returns how many of each item would be
- * consumed (same index order as input) without modifying any state.
- * Mirrors the Phase 1 + Phase 2 logic of deductXpItems exactly.
+ * Plans XP consumption, spending whole items from largest to smallest, then
+ * covering any remaining XP with the smallest available item.
+ * Returns consumed counts in the same order as the input items.
  */
 export function simulateXpDeduction(
   xpNeeded: number,

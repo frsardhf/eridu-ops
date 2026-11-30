@@ -138,3 +138,15 @@ export function getAllItemsFromCache(): Record<number, CachedResource> {
 export function getAllEquipmentFromCache(): Record<number, CachedResource> {
   return equipmentCache.value;
 }
+
+/** Publish changed quantities after the IndexedDB transaction commits. */
+export function publishInventoryQuantities(
+  kind: 'items' | 'equipment',
+  rows: readonly { Id: number; QuantityOwned: number }[],
+): void {
+  const cache = kind === 'items' ? itemsCache.value : equipmentCache.value;
+  for (const { Id, QuantityOwned } of rows) {
+    const resource = cache[Id];
+    if (resource) cache[Id] = { ...resource, QuantityOwned };
+  }
+}

@@ -166,6 +166,20 @@ describe('selected upgrade preview and affordability', () => {
     expect(computeUpgradePreview(['level', 'equipment'], state).insufficientList).toEqual([]);
   });
 
+  it('plans the same XP consumption shown in the preview and reserves shared item stock once', () => {
+    const state = makeState();
+    state.characterLevels.target = 2;
+    data.costs.level = [need(resource(10), 1)];
+    state.itemFormData[10] = 3;
+    const plan = computeUpgradePreview(['level'], state);
+    expect(plan.insufficientList).toEqual([]);
+    expect(plan.items.map(({ needed }) => needed).sort()).toEqual([1, 2]);
+    expect(plan.deductions).toEqual({ items: { 10: 3 }, equipment: {} });
+
+    state.itemFormData[10] = 2;
+    expect(computeUpgradePreview(['level'], state).insufficientList).toEqual(['activityReport']);
+  });
+
   it('uses general blueprints and current form quantities for affordability', () => {
     const state = makeState();
     const hat = resource(1003, 'Hat', 4);
@@ -228,7 +242,10 @@ describe('selected upgrade preview and affordability', () => {
     state.itemFormData[101] = 2;
     await nextTick();
     apply.click();
-    expect(onApply).toHaveBeenCalledWith(['skills']);
+    expect(onApply).toHaveBeenCalledWith(
+      ['skills'],
+      expect.objectContaining({ deductions: { items: { 101: 2 }, equipment: {} } }),
+    );
     document.querySelector<HTMLInputElement>('#pill-skills')!.click();
     await nextTick();
     expect(apply.disabled).toBe(true);

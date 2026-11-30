@@ -11,15 +11,9 @@ import {
 import type { ItemsInventoryRecord, FormRecord } from '../db/database';
 import type { PlanHistorySource } from '../db/database';
 import { normalizeStudentForm } from '../db/normalizeStudentForm';
-import type { CachedResource } from '../../types/resource';
 import { toNumericId } from '../utils/idCoercion';
 import { recordPlanHistoryEvent } from './planHistoryService';
-import {
-  getEquipmentDataByIdSync,
-  getResourceDataByIdSync,
-  updateEquipmentInCache,
-  updateItemInCache,
-} from '../stores/resourceCacheStore';
+import { publishInventoryQuantities } from '../stores/resourceCacheStore';
 
 /** Saves a student's form data to IndexedDB (id coerced to numeric). */
 export async function saveFormData(
@@ -143,8 +137,7 @@ type InventoryPatch = Record<string, number> | Record<string, { QuantityOwned?: 
 async function saveInventoryPatch(
   data: InventoryPatch,
   save: (rows: ItemsInventoryRecord[]) => Promise<boolean>,
-  getCached: (id: number) => CachedResource | null,
-  updateCache: (id: number, resource: CachedResource) => void,
+  kind: 'items' | 'equipment',
 ): Promise<boolean> {
   try {
     const rows: ItemsInventoryRecord[] = Object.entries(data).map(([id, value]) => ({
@@ -155,10 +148,7 @@ async function saveInventoryPatch(
     if (!rows.length) return true;
     if (!(await save(rows))) return false;
 
-    for (const { Id, QuantityOwned } of rows) {
-      const resource = getCached(Id);
-      if (resource) updateCache(Id, { ...resource, QuantityOwned });
-    }
+    publishInventoryQuantities(kind, rows);
 
     return true;
   } catch (error) {
@@ -169,15 +159,10 @@ async function saveInventoryPatch(
 
 /** Saves the changed items and updates their cached quantities on success. */
 export function saveItemsInventory(data: InventoryPatch): Promise<boolean> {
-  return saveInventoryPatch(data, saveItemsInventories, getResourceDataByIdSync, updateItemInCache);
+  return saveInventoryPatch(data, saveItemsInventories, 'items');
 }
 
 /** Saves the changed equipment and updates their cached quantities on success. */
 export function saveEquipmentInventory(data: InventoryPatch): Promise<boolean> {
-  return saveInventoryPatch(
-    data,
-    saveEquipmentInventories,
-    getEquipmentDataByIdSync,
-    updateEquipmentInCache,
-  );
+  return saveInventoryPatch(data, saveEquipmentInventories, 'equipment');
 }
