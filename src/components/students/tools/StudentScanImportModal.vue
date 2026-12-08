@@ -6,27 +6,16 @@ import {
   type StudentScanImportPreview,
   type StudentScanImportResult,
 } from '@/lib/hooks/useStudentScanImport';
-import type { StudentScanReviewField } from '@/lib/services/studentScanImportService';
+import {
+  STUDENT_SCAN_CATEGORIES,
+  studentScanCategory,
+  type StudentScanCategory,
+} from '@/lib/constants/studentScanFields';
 import { getStudentIconUrl } from '@/lib/utils/iconUtils';
 import { $t } from '@/locales';
 
 const emit = defineEmits<{ close: [] }>();
-const { previewScan, applyScan } = useStudentScanImport();
-const reviewCategories = ['level', 'bond', 'skills', 'gear'] as const;
-type ReviewCategory = (typeof reviewCategories)[number];
-const categoryByField: Partial<Record<string, ReviewCategory>> = {
-  level: 'level',
-  bond: 'bond',
-  ex: 'skills',
-  basic: 'skills',
-  passive: 'skills',
-  sub: 'skills',
-  gear1: 'gear',
-  gear2: 'gear',
-  gear3: 'gear',
-  gear_bond: 'gear',
-  gear4_state: 'gear',
-};
+const { previewScan, scopeScanPreview, applyScan } = useStudentScanImport();
 const dialogRef = ref<HTMLElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const stepHeadingRef = ref<HTMLElement | null>(null);
@@ -35,7 +24,8 @@ const result = shallowRef<StudentScanImportResult | null>(null);
 const selectedIds = ref<number[]>([]);
 const expandedStudents = ref(new Set<number>());
 const searchQuery = ref('');
-const selectedCategories = ref<ReviewCategory[]>([]);
+const selectedCategories = ref<StudentScanCategory[]>([]);
+const applySelectedFields = ref(false);
 const fileName = ref('');
 const busy = ref(false);
 const isDragging = ref(false);
@@ -43,41 +33,66 @@ const error = ref('');
 const step = ref<'file' | 'review' | 'done'>('file');
 let previousFocus: HTMLElement | null = null;
 
-const applicableStudents = computed(
-  () => preview.value?.students.filter((row) => row.canApply) ?? [],
+const fieldScopeActive = computed(
+  () => applySelectedFields.value && selectedCategories.value.length > 0,
 );
-const selectedStudents = computed(() => {
-  const selected = new Set(selectedIds.value);
-  return applicableStudents.value.filter((row) => selected.has(row.studentId));
+const activePreview = computed(() => {
+  if (!preview.value || !fieldScopeActive.value) return preview.value;
+  return scopeScanPreview(preview.value, selectedCategories.value);
 });
+const activeRows = computed(
+  () => new Map(activePreview.value?.students.map((row) => [row.studentId, row])),
+);
+const applicableStudents = computed(
+  () => activePreview.value?.students.filter((row) => row.canApply) ?? [],
+);
+const selectedIdSet = computed(() => new Set(selectedIds.value));
+const selectedStudents = computed(() =>
+  applicableStudents.value.filter((row) => selectedIdSet.value.has(row.studentId)),
+);
+const scopeLabel = computed(() =>
+  STUDENT_SCAN_CATEGORIES.filter((category) => selectedCategories.value.includes(category))
+    .map((category) => $t(`studentScan.filters.${category}`))
+    .join(', '),
+);
+
+function matchesCategory(field: string): boolean {
+  const category = studentScanCategory(field);
+  return category !== undefined && selectedCategories.value.includes(category);
+}
+
 const reviewRows = computed(() =>
   (preview.value?.students ?? []).map((row) => {
+    const activeRow = activeRows.value.get(row.studentId);
     const fields = row.review?.fields ?? [];
-    const changeCount = fields.filter(({ status }) => !status).length;
-    const targetIncreases = fields.filter(
-      ({ target, targetAfter }) =>
-        typeof target === 'number' && typeof targetAfter === 'number' && targetAfter > target,
-    ).length;
+    const hasCategories = selectedCategories.value.length > 0;
+    const activeReview = activeRow?.review;
+    const inlineFields = activeReview?.fields.filter(
+      ({ field, status }) => !status && (!hasCategories || matchesCategory(field)),
+    );
     const toReview = fields.filter(
       ({ status, saved, scanned }) =>
         status || (typeof saved === 'number' && typeof scanned === 'number' && scanned < saved),
     ).length;
-    const summary: string[] = [];
-    if (changeCount) summary.push(formatChangeCount(changeCount));
-    if (targetIncreases) {
-      summary.push(
-        $t(targetIncreases === 1 ? 'studentScan.targetRaisesOne' : 'studentScan.targetRaises', {
-          count: targetIncreases,
-        }),
-      );
-    }
-    if (toReview) summary.push($t('studentScan.toReview', { count: toReview }));
+    const detailsFields = hasCategories
+      ? [...fields].sort(
+          (left, right) =>
+            Number(matchesCategory(right.field)) - Number(matchesCategory(left.field)),
+        )
+      : fields;
 
     return {
       ...row,
-      changeCount,
-      refreshedAt: row.changes.some(({ field }) => field === 'observedAt'),
-      summary: summary.join(' · '),
+      canApply: activeRow?.canApply ?? false,
+      warnings: activeRow?.warnings ?? row.warnings,
+      refreshedAt: activeRow?.changes.some(({ field }) => field === 'observedAt') ?? false,
+      inlineReview:
+        activeReview && inlineFields?.length
+          ? { ...activeReview, fields: inlineFields }
+          : undefined,
+      detailsReview:
+        row.review && fields.length ? { ...row.review, fields: detailsFields } : undefined,
+      toReview,
       retainsValues: fields.some(({ status, saved }) => status && saved !== null),
     };
   }),
@@ -90,24 +105,15 @@ const visibleRows = computed(() => {
   if (!hasReviewFilters.value) return reviewRows.value;
   const query = searchTerm.value;
   const idQuery = query.replace(/^#\s*/, '');
-  const categories = new Set(selectedCategories.value);
-
-  function matchesCategory({ field, status }: StudentScanReviewField): boolean {
-    const category = categoryByField[field];
-    return !status && category !== undefined && categories.has(category);
-  }
-
-  return reviewRows.value.flatMap((row) => {
+  return reviewRows.value.filter((row) => {
     const matchesSearch =
       row.name.normalize('NFKC').toLowerCase().includes(query) ||
       (idQuery && String(row.studentId).includes(idQuery));
-    if (!matchesSearch) return [];
-    if (!categories.size) return [row];
-    if (!row.review?.fields.some(matchesCategory)) return [];
-    const fields = [...row.review.fields].sort(
-      (left, right) => Number(matchesCategory(right)) - Number(matchesCategory(left)),
+    return (
+      matchesSearch &&
+      (selectedCategories.value.length === 0 ||
+        row.review?.fields.some(({ field, status }) => !status && matchesCategory(field)))
     );
-    return [{ ...row, review: { ...row.review, fields } }];
   });
 });
 const visibleApplicableStudents = computed(() => visibleRows.value.filter((row) => row.canApply));
@@ -116,7 +122,10 @@ const hiddenSelectedCount = computed(() => {
   return selectedStudents.value.filter((row) => !visibleIds.has(row.studentId)).length;
 });
 const changeCount = computed(() =>
-  reviewRows.value.reduce((total, row) => total + row.changeCount, 0),
+  (activePreview.value?.students ?? []).reduce(
+    (total, row) => total + (row.review?.fields.filter(({ status }) => !status).length ?? 0),
+    0,
+  ),
 );
 const allSelected = computed(
   () =>
@@ -149,10 +158,16 @@ function toggleDetails(studentId: number, event: Event): void {
   else expandedStudents.value.delete(studentId);
 }
 
-function toggleCategory(category: ReviewCategory): void {
+function clearCategories(): void {
+  selectedCategories.value = [];
+  applySelectedFields.value = false;
+}
+
+function toggleCategory(category: StudentScanCategory): void {
   selectedCategories.value = selectedCategories.value.includes(category)
     ? selectedCategories.value.filter((selected) => selected !== category)
     : [...selectedCategories.value, category];
+  if (!selectedCategories.value.length) applySelectedFields.value = false;
 }
 
 async function readFiles(files: FileList | undefined | null): Promise<void> {
@@ -169,7 +184,7 @@ async function readFiles(files: FileList | undefined | null): Promise<void> {
     preview.value = nextPreview;
     expandedStudents.value.clear();
     searchQuery.value = '';
-    selectedCategories.value = [];
+    clearCategories();
     fileName.value = file.name;
     selectedIds.value = nextPreview.students
       .filter((row) => row.canApply)
@@ -218,13 +233,20 @@ function selectVisibleOnly(): void {
   selectedIds.value = visibleApplicableStudents.value.map((row) => row.studentId);
 }
 
+function toggleStudent(studentId: number, event: Event): void {
+  selectedIds.value = (event.target as HTMLInputElement).checked
+    ? [...selectedIds.value, studentId]
+    : selectedIds.value.filter((id) => id !== studentId);
+}
+
 async function apply(): Promise<void> {
-  if (!preview.value || !selectedStudents.value.length || busy.value) return;
+  const prepared = activePreview.value;
+  if (!prepared || !selectedStudents.value.length || busy.value) return;
   busy.value = true;
   error.value = '';
   try {
     result.value = await applyScan(
-      preview.value,
+      prepared,
       selectedStudents.value.map((row) => row.studentId),
     );
     step.value = 'done';
@@ -383,12 +405,12 @@ onUnmounted(() => previousFocus?.focus());
                 type="button"
                 :aria-pressed="selectedCategories.length === 0"
                 :disabled="busy"
-                @click="selectedCategories = []"
+                @click="clearCategories"
               >
                 {{ $t('studentScan.filters.all') }}
               </button>
               <button
-                v-for="category in reviewCategories"
+                v-for="category in STUDENT_SCAN_CATEGORIES"
                 :key="category"
                 type="button"
                 :aria-pressed="selectedCategories.includes(category)"
@@ -446,48 +468,70 @@ onUnmounted(() => previousFocus?.focus());
               v-for="row in visibleRows"
               :key="row.studentId"
               class="scan-student"
-              :class="{ 'cannot-apply': !row.canApply }"
+              :class="{
+                'cannot-apply': !row.canApply,
+                'scan-student--with-preview': row.inlineReview,
+              }"
             >
-              <div class="student-heading">
+              <div class="scan-student-identity">
                 <label class="student-selection">
-                  <input
-                    v-model="selectedIds"
-                    type="checkbox"
-                    :value="row.studentId"
-                    :disabled="!row.canApply || busy"
-                  />
-                  <img
-                    :src="getStudentIconUrl(row.studentId)"
-                    alt=""
-                    class="scan-student-icon"
-                    loading="lazy"
-                  />
-                  <strong>{{ row.name }}</strong>
-                  <span class="student-id">#{{ row.studentId }}</span>
+                  <span class="student-name">
+                    <strong>{{ row.name }}</strong>
+                    <span class="student-id">#{{ row.studentId }}</span>
+                  </span>
+                  <span class="scan-student-portrait">
+                    <img
+                      :src="getStudentIconUrl(row.studentId)"
+                      alt=""
+                      class="scan-student-icon"
+                      loading="lazy"
+                    />
+                    <span class="scan-student-checkbox">
+                      <input
+                        type="checkbox"
+                        :checked="row.canApply && selectedIdSet.has(row.studentId)"
+                        :disabled="!row.canApply || busy"
+                        @change="toggleStudent(row.studentId, $event)"
+                      />
+                    </span>
+                  </span>
                 </label>
-                <span v-if="!row.canApply" class="muted">{{ $t('studentScan.cannotApply') }}</span>
+                <p class="observation">
+                  {{ $t('studentScan.observedAt', { date: formatDate(row.observedAt) }) }}
+                </p>
+                <p v-if="!row.canApply" class="observation">{{ $t('studentScan.cannotApply') }}</p>
               </div>
-              <p class="observation">
-                {{ $t('studentScan.observedAt', { date: formatDate(row.observedAt) }) }}
-              </p>
-              <details
-                v-if="row.summary && row.review"
-                class="scan-review"
-                :open="expandedStudents.has(row.studentId)"
-                @toggle="toggleDetails(row.studentId, $event)"
-              >
-                <summary>{{ row.summary }}</summary>
+              <div class="scan-student-comparison">
                 <StudentScanReview
-                  v-if="expandedStudents.has(row.studentId)"
-                  :review="row.review"
+                  v-if="row.inlineReview"
+                  class="scan-inline-review"
+                  :review="row.inlineReview"
+                  compact
                 />
-              </details>
-              <p v-else class="muted">
-                {{ $t(row.refreshedAt ? 'studentScan.scanDateOnly' : 'studentScan.noChanges') }}
-              </p>
-              <ul v-if="row.warnings.length" class="row-warnings">
-                <li v-for="(warning, index) in row.warnings" :key="index">{{ warning }}</li>
-              </ul>
+                <details
+                  v-if="row.detailsReview"
+                  class="scan-review"
+                  :open="expandedStudents.has(row.studentId)"
+                  @toggle="toggleDetails(row.studentId, $event)"
+                >
+                  <summary>
+                    {{ $t('studentScan.fullDetails') }}
+                    <span v-if="row.toReview" class="muted">
+                      · {{ $t('studentScan.toReview', { count: row.toReview }) }}
+                    </span>
+                  </summary>
+                  <StudentScanReview
+                    v-if="expandedStudents.has(row.studentId)"
+                    :review="row.detailsReview"
+                  />
+                </details>
+                <p v-else-if="!row.inlineReview" class="muted">
+                  {{ $t(row.refreshedAt ? 'studentScan.scanDateOnly' : 'studentScan.noChanges') }}
+                </p>
+                <ul v-if="row.warnings.length" class="row-warnings">
+                  <li v-for="(warning, index) in row.warnings" :key="index">{{ warning }}</li>
+                </ul>
+              </div>
             </article>
           </div>
         </template>
@@ -504,13 +548,31 @@ onUnmounted(() => previousFocus?.focus());
       </div>
 
       <footer class="scan-footer">
-        <p
-          v-if="step === 'review' && hiddenSelectedCount"
-          class="scan-hidden-selection muted"
-          role="status"
+        <div
+          v-if="step === 'review' && (selectedCategories.length || hiddenSelectedCount)"
+          class="scan-apply-options"
         >
-          {{ $t('studentScan.hiddenSelected', { count: hiddenSelectedCount }) }}
-        </p>
+          <label v-if="selectedCategories.length" class="scan-scope-control">
+            <input
+              id="student-scan-scoped-apply"
+              v-model="applySelectedFields"
+              type="checkbox"
+              :aria-describedby="fieldScopeActive ? 'student-scan-scope-categories' : undefined"
+              :disabled="busy"
+            />
+            {{ $t('studentScan.applyOnlySelectedFields') }}
+          </label>
+          <p
+            v-if="fieldScopeActive"
+            id="student-scan-scope-categories"
+            class="scan-scope-categories muted"
+          >
+            {{ scopeLabel }}
+          </p>
+          <p v-if="hiddenSelectedCount" class="scan-hidden-selection muted" role="status">
+            {{ $t('studentScan.hiddenSelected', { count: hiddenSelectedCount }) }}
+          </p>
+        </div>
         <button type="button" class="secondary-button" :disabled="busy" @click="close">
           {{ $t('close') }}
         </button>
@@ -522,9 +584,14 @@ onUnmounted(() => previousFocus?.focus());
           @click="apply"
         >
           {{
-            $t(busy ? 'studentScan.applying' : 'studentScan.applySelected', {
-              count: selectedStudents.length,
-            })
+            $t(
+              busy
+                ? 'studentScan.applying'
+                : fieldScopeActive
+                  ? 'studentScan.applyScopedSelected'
+                  : 'studentScan.applySelected',
+              { count: selectedStudents.length },
+            )
           }}
         </button>
       </footer>
@@ -785,8 +852,7 @@ summary:focus-visible {
   padding: 4px 10px;
   font-size: 0.85rem;
 }
-.select-all,
-.student-selection {
+.select-all {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -798,40 +864,90 @@ input[type='checkbox'] {
   flex-shrink: 0;
   accent-color: var(--accent-color);
 }
+.scan-apply-options {
+  display: grid;
+  flex: 1 1 180px;
+  gap: 4px;
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.scan-scope-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.scan-scope-categories,
 .scan-hidden-selection {
-  margin: 0 auto 0 0;
+  margin: 0;
 }
 .scan-students {
   display: grid;
   gap: 10px;
 }
 .scan-student {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
   padding: 14px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--background-secondary);
 }
-.student-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.student-selection {
-  flex-wrap: wrap;
+.scan-student-identity,
+.scan-student-comparison,
+.student-name {
   min-width: 0;
 }
+.scan-student-comparison {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+}
+.student-selection {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  cursor: pointer;
+}
+.student-name {
+  display: grid;
+  gap: 3px;
+  font-size: 1.08rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.scan-student-portrait {
+  position: relative;
+  width: 120px;
+  height: 120px;
+}
 .scan-student-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
-  object-fit: cover;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.scan-student-checkbox {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: 6px;
+  display: grid;
+  padding: 4px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 70%);
+}
+.scan-student-checkbox > input {
+  margin: 0;
+  cursor: inherit;
 }
 .student-id {
   color: var(--text-secondary);
   font-size: 0.8rem;
   font-weight: 400;
+  white-space: nowrap;
 }
 .observation,
 .muted {
@@ -839,7 +955,12 @@ input[type='checkbox'] {
   font-size: 0.85rem;
 }
 .observation {
-  margin: 8px 0;
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+.scan-student-comparison > .scan-inline-review {
+  margin: 0;
 }
 .cannot-apply {
   border-style: dashed;
@@ -856,11 +977,25 @@ summary {
   color: var(--text-secondary);
   font-size: 0.85rem;
   line-height: 1.5;
+  margin-block: 0;
 }
 .empty-state {
   padding: 24px 0;
   color: var(--text-secondary);
   text-align: center;
+}
+@media (min-width: 740px) {
+  .scan-student--with-preview {
+    grid-template-columns: 34% minmax(0, 1fr);
+    column-gap: 16px;
+  }
+  .scan-student--with-preview > .scan-student-identity {
+    padding-inline-end: 12px;
+    border-inline-end: 1px solid var(--border-color);
+  }
+  .scan-student--with-preview > .scan-student-comparison {
+    --scan-detail-tile-width: 205px;
+  }
 }
 @media (max-width: 600px) {
   .scan-backdrop {

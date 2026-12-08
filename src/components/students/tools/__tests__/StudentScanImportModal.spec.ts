@@ -3,11 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import type { FormRecord } from '@/lib/db/database';
 import type { StudentScanImportPreview } from '@/lib/hooks/useStudentScanImport';
-import { previewStudentScan } from '@/lib/services/studentScanImportService';
+import {
+  previewStudentScan,
+  scopeStudentScanPreview,
+} from '@/lib/services/studentScanImportService';
 import StudentScanImportModal from '../StudentScanImportModal.vue';
 
-const { previewScan, applyScan, db, recordPlanHistoryEvent } = vi.hoisted(() => ({
+const { previewScan, scopeScanPreview, applyScan, db, recordPlanHistoryEvent } = vi.hoisted(() => ({
   previewScan: vi.fn(),
+  scopeScanPreview: vi.fn(),
   applyScan: vi.fn(),
   db: {
     students: { toArray: vi.fn() },
@@ -23,7 +27,7 @@ vi.mock('@/lib/services/planHistoryService', () => ({ recordPlanHistoryEvent }))
 
 vi.mock('@/lib/stores/localizationStore', () => ({ currentLanguage: { value: 'en' } }));
 vi.mock('@/lib/hooks/useStudentScanImport', () => ({
-  useStudentScanImport: () => ({ previewScan, applyScan }),
+  useStudentScanImport: () => ({ previewScan, scopeScanPreview, applyScan }),
 }));
 
 let app: App;
@@ -83,6 +87,7 @@ beforeEach(() => {
     skippedRows: 0,
   };
   previewScan.mockResolvedValue(preview);
+  scopeScanPreview.mockImplementation(scopeStudentScanPreview);
   applyScan.mockResolvedValue({
     updatedStudentIds: [10001],
     skippedStudentIds: [],
@@ -231,9 +236,12 @@ it('previews one mock student with saved, scanned, and target values without wri
   expect(root.textContent).not.toContain('Untrusted scan name');
 
   const details = control<HTMLDetailsElement>('details.scan-review');
-  expect(details.querySelector('summary')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-    '5 changes · 1 target increase · 2 to review',
-  );
+  expect(details.querySelector('summary')?.textContent).toContain('Full scan details');
+  const inline = control('.scan-inline-review');
+  expect(
+    Array.from(inline.querySelectorAll('[data-field]'), (tile) => tile.getAttribute('data-field')),
+  ).toEqual(expect.arrayContaining(['level', 'bond', 'ex', 'gear1', 'gear3']));
+  expect(inline.querySelector('[data-field="gear2"]')).toBeNull();
   expect(details.querySelector('.scan-field')).toBeNull();
   details.open = true;
   details.dispatchEvent(new Event('toggle'));
@@ -241,20 +249,21 @@ it('previews one mock student with saved, scanned, and target values without wri
 
   const values = (field: string) =>
     ['saved', 'observed', 'target'].map((column) =>
-      control(`.scan-field[data-field="${field}"] .scan-${column} dd`)
+      control(`details .scan-field[data-field="${field}"] .scan-${column} dd`)
         .textContent?.replace(/\s+/g, ' ')
         .trim(),
     );
 
   expect(
-    Array.from(control('.scan-field[data-field="level"]').querySelectorAll('dt'), (heading) =>
-      heading.textContent?.trim(),
+    Array.from(
+      control('details .scan-field[data-field="level"]').querySelectorAll('dt'),
+      (heading) => heading.textContent?.trim(),
     ),
   ).toEqual(['Saved', 'Scanned', 'Target']);
   expect(values('level')).toEqual(['Lv. 18', 'Lv. 20', 'Lv. 25']);
   expect(values('bond')).toEqual(['Lv. 14', 'Lv. 15', 'Lv. 14 → 15']);
   expect(values('gear1')).toEqual(['T1', '↓ Empty', 'T4']);
-  const lock = control('.scan-field[data-field="gear3"] .scan-saved dd');
+  const lock = control('details .scan-field[data-field="gear3"] .scan-saved dd');
   expect(lock.querySelector('.scan-locked-value')?.textContent?.trim()).toBe('Lv. 20');
   expect(lock.querySelector('.sr-only')?.textContent?.trim()).toBe('Locked until Lv. 20');
   expect(values('gear3')[1]).toBe('Empty');
@@ -263,7 +272,7 @@ it('previews one mock student with saved, scanned, and target values without wri
   expect(control('.scan-retained-hint').textContent?.trim()).toBe(
     'Unread and conflicting fields keep their saved values.',
   );
-  expect(control('.scan-field[data-field="ex"] img').getAttribute('src')).toContain(
+  expect(control('details .scan-field[data-field="ex"] img').getAttribute('src')).toContain(
     '/skill/mock_ex.webp',
   );
 
@@ -335,6 +344,11 @@ it('filters mock students by changes and search without changing the selection',
   pill('Bond').click();
   await settle();
   expect(visibleNames()).toEqual(['Alpha Bond']);
+  expect(
+    Array.from(control('.scan-inline-review').querySelectorAll('[data-field]'), (tile) =>
+      tile.getAttribute('data-field'),
+    ),
+  ).toEqual(['bond']);
   expect(control('.scan-hidden-selection').textContent?.trim()).toBe(
     '2 selected outside this view',
   );
@@ -345,7 +359,7 @@ it('filters mock students by changes and search without changing the selection',
   await settle();
   expect(
     Array.from(details.querySelectorAll('.scan-field'), (tile) => tile.getAttribute('data-field')),
-  ).toEqual(['bond', 'level']);
+  ).toEqual(expect.arrayContaining(['bond', 'level']));
 
   pill('Skills').click();
   await settle();
@@ -355,7 +369,7 @@ it('filters mock students by changes and search without changing the selection',
   await search(' AlPhA sk ');
   expect(visibleNames()).toEqual(['Alpha Skill']);
   expect(control<HTMLInputElement>('.scan-student input[type="checkbox"]').checked).toBe(true);
-  expect(control('.primary-button').textContent?.trim()).toBe('Apply to 3 selected');
+  expect(control('.primary-button').textContent?.trim()).toBe('Apply all changes to 3 selected');
 
   await search('#550003');
   expect(visibleNames()).toEqual([]);
@@ -373,7 +387,7 @@ it('filters mock students by changes and search without changing the selection',
   expect(visibleNames()).toEqual(['Alpha Bond', 'Alpha Skill', 'Alpha Unread']);
   control<HTMLButtonElement>('.scan-select-visible').click();
   await settle();
-  expect(control('.primary-button').textContent?.trim()).toBe('Apply to 2 selected');
+  expect(control('.primary-button').textContent?.trim()).toBe('Apply all changes to 2 selected');
   expect(root.querySelector('.scan-hidden-selection')).toBeNull();
   await search('');
   const checkboxes = root.querySelectorAll<HTMLInputElement>(
@@ -392,4 +406,84 @@ it('filters mock students by changes and search without changing the selection',
   expect(applyScan).not.toHaveBeenCalled();
   expect(db.forms.bulkPut).not.toHaveBeenCalled();
   expect(recordPlanHistoryEvent).not.toHaveBeenCalled();
+});
+
+it('applies only fields from the active pills when scope is explicitly enabled', async () => {
+  const students = [
+    { id: 550001, name: 'Alpha', current: { level: 24, bond: 15 } },
+    { id: 550002, name: 'Beta', current: { level: 25 } },
+  ];
+  const saved: FormRecord[] = students.map(({ id }) => ({
+    studentId: id,
+    isOwned: true,
+    characterLevels: { current: 20, target: 25 },
+    bondDetailData: { currentBond: 10, targetBond: 20 },
+  }));
+  db.students.toArray.mockResolvedValue(
+    students.map(({ id, name }) => ({ Id: id, Name: name, StarGrade: 3, Equipment: [] })),
+  );
+  db.equipment.toArray.mockResolvedValue([]);
+  db.forms.bulkGet.mockResolvedValue(saved);
+  db.transaction.mockImplementation(async (_mode: string, ...args: unknown[]) =>
+    (args.at(-1) as () => Promise<unknown>)(),
+  );
+  previewScan.mockImplementation(previewStudentScan);
+  await drop([
+    file(
+      'weekly-roster.json',
+      'application/json',
+      JSON.stringify({
+        schemaVersion: 1,
+        characters: students.map((student) => ({
+          ...student,
+          observedAt: '2026-12-07T13:00:00.000Z',
+        })),
+      }),
+    ),
+  ]);
+
+  const bondPill = Array.from(
+    root.querySelectorAll<HTMLButtonElement>('.scan-review-filters button'),
+  ).find((button) => button.textContent?.trim() === 'Bond');
+  expect(bondPill).toBeDefined();
+  bondPill?.click();
+  await settle();
+
+  const scope = control<HTMLInputElement>('#student-scan-scoped-apply');
+  expect(scope.checked).toBe(false);
+  expect(control('.primary-button').textContent?.trim()).toBe('Apply all changes to 2 selected');
+  expect(scopeScanPreview).not.toHaveBeenCalled();
+  scope.click();
+  await settle();
+  expect(control('.primary-button').textContent?.trim()).toBe(
+    'Apply selected fields to 1 selected',
+  );
+  expect(root.querySelector('.scan-hidden-selection')).toBeNull();
+
+  const levelPill = Array.from(
+    root.querySelectorAll<HTMLButtonElement>('.scan-review-filters button'),
+  ).find((button) => button.textContent?.trim() === 'Level');
+  expect(levelPill).toBeDefined();
+  levelPill?.click();
+  await settle();
+  expect(control('.primary-button').textContent?.trim()).toBe(
+    'Apply selected fields to 2 selected',
+  );
+  expect(scopeScanPreview).toHaveBeenLastCalledWith(expect.anything(), ['bond', 'level']);
+  levelPill?.click();
+  await settle();
+  expect(control('.primary-button').textContent?.trim()).toBe(
+    'Apply selected fields to 1 selected',
+  );
+
+  const scoped = scopeScanPreview.mock.results.at(-1)?.value as StudentScanImportPreview;
+  expect(scopeScanPreview).toHaveBeenCalledWith(expect.anything(), ['bond']);
+  expect(
+    scoped.students
+      .find(({ studentId }) => studentId === 550001)
+      ?.changes.map(({ field }) => field),
+  ).toEqual(['bond']);
+  control<HTMLButtonElement>('.primary-button').click();
+  await settle();
+  expect(applyScan).toHaveBeenCalledExactlyOnceWith(scoped, [550001]);
 });

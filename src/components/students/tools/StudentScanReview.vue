@@ -19,7 +19,7 @@ import { $t } from '@/locales';
 import { getEquipmentSlotUnlockLevel } from '@/types/gear';
 import type { SkillType } from '@/types/upgrade';
 
-const props = defineProps<{ review: StudentScanReview }>();
+const props = defineProps<{ review: StudentScanReview; compact?: boolean }>();
 const skillColor = computed(() => getBulletTypeColor(props.review.bulletType));
 
 const skillFields: Partial<Record<string, SkillType>> = {
@@ -132,13 +132,14 @@ const tiles = computed(() =>
         },
       ],
       target: describeTarget(entry),
+      hasTarget: entry.target !== null || entry.targetAfter !== null,
     };
   }),
 );
 </script>
 
 <template>
-  <div class="scan-fields">
+  <div class="scan-fields" :class="{ 'scan-fields--compact': compact }">
     <div v-for="tile in tiles" :key="tile.field" class="scan-field" :data-field="tile.field">
       <div class="scan-field-heading">
         <img
@@ -177,7 +178,7 @@ const tiles = computed(() =>
             </template>
           </dd>
         </div>
-        <div class="scan-target">
+        <div v-if="!compact || tile.hasTarget" class="scan-target">
           <dt>{{ $t('studentScan.plannerTarget') }}</dt>
           <dd
             :class="{ 'scan-target-after': tile.target.afterLabel }"
@@ -194,7 +195,10 @@ const tiles = computed(() =>
 <style scoped>
 .scan-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--scan-detail-tile-width, 300px)), 1fr)
+  );
   gap: 8px;
   margin-top: 8px;
 }
@@ -276,5 +280,66 @@ const tiles = computed(() =>
 }
 .scan-target-after {
   font-weight: 700;
+}
+
+.scan-fields--compact {
+  container-type: inline-size;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 192px), 1fr));
+  gap: 6px;
+}
+.scan-fields--compact .scan-field {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 4px;
+  padding: 6px 8px;
+}
+.scan-fields--compact .scan-field-heading {
+  gap: 5px;
+  min-height: 24px;
+  padding: 0;
+  font-size: 0.81rem;
+  overflow-wrap: anywhere;
+}
+.scan-fields--compact .scan-field-icon {
+  flex: none;
+  width: 24px;
+  height: 21px;
+}
+.scan-fields--compact .scan-field-icon--skill {
+  width: 21px;
+  padding: 2px;
+}
+.scan-fields--compact .scan-field-star {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.scan-fields--compact .scan-field-values:not(:has(.scan-target)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.scan-fields--compact .scan-field-values > div {
+  padding: 3px 4px;
+}
+.scan-fields--compact .scan-field-values {
+  align-content: start;
+}
+.scan-fields--compact .scan-field-values dd {
+  text-wrap: balance;
+}
+.scan-fields--compact .scan-saved,
+.scan-fields--compact .scan-target {
+  background: transparent;
+}
+.scan-fields--compact .scan-target {
+  border-inline-start: 1px solid var(--border-color);
+  border-radius: 0 5px 5px 0;
+}
+@container (min-width: 340px) {
+  .scan-fields--compact > .scan-field:only-child {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    grid-template-rows: auto;
+    align-items: center;
+    gap: 6px;
+  }
 }
 </style>
