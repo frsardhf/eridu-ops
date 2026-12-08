@@ -62,7 +62,10 @@ export interface FormRecord {
   planEnabled?: boolean;
   /** Latest accepted local screenshot observation; upgrade targets remain separate. */
   scanObservation?: {
-    observedAt: string;
+    /** Latest capture applied as a whole. Older backups have only this timestamp. */
+    observedAt?: string;
+    /** Positions applied independently of the whole-capture timestamp. */
+    fieldObservedAt?: Record<string, string>;
     /** Legacy backup field, promoted to exclusiveWeaponLevels when loaded. */
     weaponLevel?: number;
     availability?: {

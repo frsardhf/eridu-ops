@@ -1,10 +1,12 @@
 import { toRaw } from 'vue';
 import {
   previewStudentScan,
+  scopeStudentScanPreview,
   applyStudentScan,
   type StudentScanImportPreview,
   type StudentScanImportResult,
 } from '../services/studentScanImportService';
+import type { StudentScanCategory } from '../constants/studentScanFields';
 import { getAllStudentsAsRecord } from '../services/dbService';
 import { batchSetStudentData } from '../stores/studentStore';
 import { preloadAllStudentsData } from '../utils/materialUtils';
@@ -20,6 +22,13 @@ export function useStudentScanImport() {
     return previewStudentScan(text);
   }
 
+  function scopeScanPreview(
+    preview: StudentScanImportPreview,
+    categories: readonly StudentScanCategory[],
+  ): StudentScanImportPreview {
+    return scopeStudentScanPreview(toRaw(preview), categories);
+  }
+
   async function applyScan(
     preview: StudentScanImportPreview,
     selectedStudentIds: number[],
@@ -33,5 +42,5 @@ export function useStudentScanImport() {
     return result;
   }
 
-  return { previewScan, applyScan };
+  return { previewScan, scopeScanPreview, applyScan };
 }

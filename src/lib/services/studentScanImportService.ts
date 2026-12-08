@@ -1,5 +1,6 @@
 import { db, type FormRecord, type PlanHistoryChange } from '../db/database';
 import { getPrimaryStudentId } from '../constants/linkedStudents';
+import { studentScanCategory, type StudentScanCategory } from '../constants/studentScanFields';
 import { getRecordedExclusiveWeaponLevel, normalizeStudentForm } from '../db/normalizeStudentForm';
 import {
   getExclusiveWeaponMaxLevel,
@@ -18,6 +19,8 @@ import { resolveFourthGearState } from '../utils/studentAvailabilityUtils';
 import type { StudentProps } from '@/types/student';
 import { getEquipmentSlotUnlockLevel, type EquipmentType } from '@/types/gear';
 import type { PotentialType, SkillType } from '@/types/upgrade';
+
+export type { StudentScanCategory } from '../constants/studentScanFields';
 
 type DisplayValue = number | boolean | string;
 type Availability = NonNullable<NonNullable<FormRecord['scanObservation']>['availability']>;
@@ -82,14 +85,28 @@ interface Observation {
   warnings: string[];
 }
 
-interface PreparedRow {
+interface SourceRow {
   observation: Observation;
   before: FormRecord | undefined;
-  canApply: boolean;
+}
+
+interface ScanSource {
+  rows: SourceRow[];
+  warnings: string[];
+  skippedRows: number;
+}
+
+interface PreparedRow {
+  studentId: number;
+  before: FormRecord | undefined;
+  next: FormRecord | undefined;
 }
 
 // Keep validated source data separate from the editable preview shown by the UI.
-const preparedPreviews = new WeakMap<StudentScanImportPreview, PreparedRow[]>();
+const preparedPreviews = new WeakMap<
+  StudentScanImportPreview,
+  { source: ScanSource; rows: PreparedRow[] }
+>();
 
 const SKILLS: Array<[string, SkillType]> = [
   ['ex', 'Ex'],
@@ -313,9 +330,15 @@ function parseObservation(
   return observation;
 }
 
-function mergeObservation(observation: Observation, existing: FormRecord | undefined) {
+function mergeObservation(
+  observation: Observation,
+  existing: FormRecord | undefined,
+  scoped: boolean,
+) {
   const { student, values, observedAt } = observation;
-  const next = normalizeStudentForm(structuredClone(existing ?? buildDefaultFormData(student)));
+  const next: FormRecord = scoped
+    ? structuredClone(existing ?? { studentId: student.Id })
+    : normalizeStudentForm(structuredClone(existing ?? buildDefaultFormData(student)));
   next.studentId = student.Id;
   const changes: StudentScanImportChange[] = [];
   const observedFields = new Map<string, DisplayValue>();
@@ -323,7 +346,7 @@ function mergeObservation(observation: Observation, existing: FormRecord | undef
     observedFields.set(field, after);
     if (before !== after) changes.push({ field, before: before ?? null, after });
   }
-  if (next.isOwned !== true) {
+  if (!scoped && next.isOwned !== true) {
     change('isOwned', next.isOwned, true);
     next.isOwned = true;
   }
@@ -400,12 +423,14 @@ function mergeObservation(observation: Observation, existing: FormRecord | undef
     next.gradeLevels = pair(grade, next.gradeLevels);
   }
   const previousObservation = next.scanObservation;
-  next.scanObservation = {
-    observedAt,
-    ...(previousObservation?.availability
-      ? { availability: previousObservation.availability }
-      : {}),
-  };
+  next.scanObservation = scoped
+    ? { ...previousObservation }
+    : {
+        observedAt,
+        ...(previousObservation?.availability
+          ? { availability: previousObservation.availability }
+          : {}),
+      };
   const previousWeaponLevel = next.exclusiveWeaponLevels?.current;
   if (observation.weaponAbsent) {
     observedFields.set('ue_level', 0);
@@ -481,7 +506,17 @@ function mergeObservation(observation: Observation, existing: FormRecord | undef
     change('gear_bond', next.exclusiveGearLevel?.current, gearBond);
     next.exclusiveGearLevel = pair(gearBond, next.exclusiveGearLevel);
   }
-  if (changes.length === 0) change('observedAt', previousObservation?.observedAt, observedAt);
+  const partialTimes = { ...previousObservation?.fieldObservedAt };
+  if (scoped) {
+    for (const field of observedFields.keys()) partialTimes[freshnessField(field)] = observedAt;
+  } else {
+    for (const [field, at] of Object.entries(partialTimes)) {
+      const previous = timestamp(at);
+      if (previous === null || previous <= observedAt) delete partialTimes[field];
+    }
+    if (changes.length === 0) change('observedAt', previousObservation?.observedAt, observedAt);
+  }
+  if (Object.keys(partialTimes).length > 0) next.scanObservation.fieldObservedAt = partialTimes;
   return { next, changes, observedFields };
 }
 
@@ -539,12 +574,13 @@ function buildReview(
   before: FormRecord | undefined,
   merged: ReturnType<typeof mergeObservation> | undefined,
   isFresh: boolean,
+  scoped: boolean,
 ): StudentScanReview {
   const { student } = observation;
   const saved = getReviewValues(student, before);
   const after = getReviewValues(student, merged?.next);
   const savedLevel = before?.characterLevels?.current ?? null;
-  const scannedLevel = isFresh ? (observation.values.level ?? null) : null;
+  const scannedLevel = isFresh ? (observation.values.level ?? (scoped ? savedLevel : null)) : null;
   const observed = merged?.observedFields ?? new Map<string, DisplayValue>();
   const issues = new Map<string, NonNullable<StudentScanReviewField['status']>>();
   if (isFresh) {
@@ -607,6 +643,123 @@ function isNewerObservation(observedAt: string, existing: FormRecord | undefined
   return previous === null || Date.parse(observedAt) > Date.parse(previous);
 }
 
+// Fourth-gear tier and its availability represent the same slot. An older
+// observation of either must not overwrite the value established by the other.
+function freshnessField(field: string): string {
+  return field === 'gear4_state' ? 'gear_bond' : field;
+}
+
+function selectObservation(
+  observation: Observation,
+  before: FormRecord | undefined,
+  categories: ReadonlySet<StudentScanCategory> | undefined,
+): Observation {
+  function inScope(field: string) {
+    if (!categories) return true;
+    const category = studentScanCategory(field);
+    return category !== undefined && categories.has(category);
+  }
+
+  function hasNewerField(field: string) {
+    const previous = timestamp(before?.scanObservation?.fieldObservedAt?.[freshnessField(field)]);
+    return previous !== null && previous >= observation.observedAt;
+  }
+
+  const allows = (field: string) => inScope(field) && !hasNewerField(field);
+  const values = Object.fromEntries(
+    Object.entries(observation.values).filter(([field]) => allows(field)),
+  );
+  const availability: Observation['availability'] = {};
+  for (const [key, field] of AVAILABILITY_FIELDS) {
+    const value = observation.availability[key];
+    if (value !== undefined && allows(field)) Object.assign(availability, { [key]: value });
+  }
+
+  const warnings = [...observation.warnings];
+  if (categories || hasNewerField('level')) {
+    const level = values.level ?? before?.characterLevels?.current ?? 1;
+    for (let index = 0; index < 3; index++) {
+      const key = `gear${index + 1}`;
+      const unlock = getEquipmentSlotUnlockLevel(index);
+      if ((values[key] ?? 0) > 0 && level < unlock) {
+        delete values[key];
+        warnings.push(
+          `Gear slot ${index + 1} requires level ${unlock}. Include Level if the scan shows it unlocked.`,
+        );
+      }
+    }
+  }
+
+  return {
+    ...observation,
+    values,
+    availability,
+    weaponAbsent: categories ? undefined : observation.weaponAbsent,
+    reviewIssues: observation.reviewIssues.filter(([field]) =>
+      allows(REVIEW_FIELD_ALIASES.get(field) ?? field),
+    ),
+    warnings,
+  };
+}
+
+function hasObservedValues(observation: Observation): boolean {
+  return (
+    Object.keys(observation.values).length > 0 ||
+    Object.keys(observation.availability).length > 0 ||
+    observation.weaponAbsent === true
+  );
+}
+
+function preparePreview(
+  source: ScanSource,
+  categories?: ReadonlySet<StudentScanCategory>,
+): StudentScanImportPreview {
+  const preview: StudentScanImportPreview = {
+    students: [],
+    warnings: [...source.warnings],
+    skippedRows: source.skippedRows,
+  };
+  const prepared: PreparedRow[] = [];
+  const scoped = categories !== undefined;
+  for (const { observation, before } of source.rows) {
+    const selected = selectObservation(observation, before, categories);
+    const warnings = selected.warnings;
+    const isFresh = isNewerObservation(observation.observedAt, before);
+    const hasValues = hasObservedValues(selected);
+    if (!isFresh) warnings.push('An equal or newer scan observation is already stored.');
+    else if (!hasValues && (!scoped || hasObservedValues(observation))) {
+      warnings.push('No supported, unambiguous observed fields are available.');
+    }
+    const merged = isFresh && hasValues ? mergeObservation(selected, before, scoped) : undefined;
+    const review = buildReview(selected, before, merged, isFresh, scoped);
+    // A partial import applies visible changes rather than capture-date-only rows.
+    const next = !scoped || review.fields.some(({ status }) => !status) ? merged?.next : undefined;
+    if (!next) preview.skippedRows++;
+    preview.students.push({
+      studentId: observation.student.Id,
+      name: observation.student.Name,
+      observedAt: observation.observedAt,
+      changes: next ? (merged?.changes ?? []) : [],
+      review: structuredClone(review),
+      warnings,
+      canApply: next !== undefined,
+    });
+    prepared.push({ studentId: observation.student.Id, before, next });
+  }
+  preparedPreviews.set(preview, { source, rows: prepared });
+  return preview;
+}
+
+/** Rebuild a preview and its apply scope from the originally validated capture. */
+export function scopeStudentScanPreview(
+  preview: StudentScanImportPreview,
+  categories: readonly StudentScanCategory[],
+): StudentScanImportPreview {
+  const prepared = preparedPreviews.get(preview);
+  if (!prepared) throw new Error('This scan preview expired. Select the scan file again.');
+  return preparePreview(prepared.source, new Set(categories));
+}
+
 function withoutObservationTimes(record: FormRecord): FormRecord {
   const result = normalizeStudentForm(structuredClone(record));
   if (!result.scanObservation) return result;
@@ -652,8 +805,7 @@ export async function previewStudentScan(text: string): Promise<StudentScanImpor
     throw new Error('Expected an Eridu student scan with schemaVersion 1 and a characters array.');
   }
   const rows = input.characters;
-  const preview: StudentScanImportPreview = { students: [], warnings: [], skippedRows: 0 };
-  const prepared: PreparedRow[] = [];
+  const source: ScanSource = { rows: [], warnings: [], skippedRows: 0 };
   await db.transaction('r', db.students, db.equipment, db.forms, async () => {
     const [students, equipment] = await Promise.all([
       db.students.toArray(),
@@ -672,21 +824,21 @@ export async function previewStudentScan(text: string): Promise<StudentScanImpor
     const observations: Observation[] = [];
     for (const [index, row] of rows.entries()) {
       if (!isRecord(row) || !isInteger(row.id, 1, Number.MAX_SAFE_INTEGER)) {
-        preview.skippedRows++;
-        preview.warnings.push(`Row ${index + 1} has no valid catalog ID and was skipped.`);
+        source.skippedRows++;
+        source.warnings.push(`Row ${index + 1} has no valid catalog ID and was skipped.`);
         continue;
       }
       const studentId = getPrimaryStudentId(row.id);
       const student = catalog.get(studentId);
       if (!catalog.has(row.id) || !student) {
-        preview.skippedRows++;
-        preview.warnings.push(`Unknown catalog ID ${row.id} was skipped.`);
+        source.skippedRows++;
+        source.warnings.push(`Unknown catalog ID ${row.id} was skipped.`);
         continue;
       }
       const observation = parseObservation(row, student, maxTiers);
       if (!observation) {
-        preview.skippedRows++;
-        preview.warnings.push(`Student ${studentId} has invalid scan metadata and was skipped.`);
+        source.skippedRows++;
+        source.warnings.push(`Student ${studentId} has invalid scan metadata and was skipped.`);
         continue;
       }
       observations.push(observation);
@@ -698,44 +850,19 @@ export async function previewStudentScan(text: string): Promise<StudentScanImpor
     const unique = observations.filter(({ student }) => counts.get(student.Id) === 1);
     for (const [id, count] of counts) {
       if (count > 1) {
-        preview.skippedRows += count;
-        preview.warnings.push(
+        source.skippedRows += count;
+        source.warnings.push(
           `Duplicate rows for student ${id} were skipped; import one observation per student.`,
         );
       }
     }
     const existing = await db.forms.bulkGet(unique.map(({ student }) => student.Id));
-    unique.forEach((observation, index) => {
-      const before = existing[index];
-      const warnings = [...observation.warnings];
-      const hasValues =
-        Object.keys(observation.values).length > 0 ||
-        Object.keys(observation.availability).length > 0 ||
-        observation.weaponAbsent === true;
-      const isFresh = isNewerObservation(observation.observedAt, before);
-      if (!isFresh) warnings.push('An equal or newer scan observation is already stored.');
-      if (!hasValues) warnings.push('No supported, unambiguous observed fields are available.');
-      const canApply = isFresh && hasValues;
-      const merged = canApply ? mergeObservation(observation, before) : undefined;
-      if (!canApply) preview.skippedRows++;
-      preview.students.push({
-        studentId: observation.student.Id,
-        name: observation.student.Name,
-        observedAt: observation.observedAt,
-        changes: merged?.changes ?? [],
-        review: buildReview(observation, before, merged, isFresh),
-        warnings,
-        canApply,
-      });
-      prepared.push({
-        observation: structuredClone(observation),
-        before: before ? structuredClone(before) : undefined,
-        canApply,
-      });
-    });
+    source.rows = unique.map((observation, index) => ({
+      observation,
+      before: existing[index],
+    }));
   });
-  preparedPreviews.set(preview, prepared);
-  return preview;
+  return preparePreview(source);
 }
 
 /** Applies only selected, previously previewed observations in one form transaction. */
@@ -746,7 +873,7 @@ export async function applyStudentScan(
   const prepared = preparedPreviews.get(preview);
   if (!prepared) throw new Error('This scan preview expired. Select the scan file again.');
   const selected = new Set(selectedStudentIds.filter((id) => Number.isSafeInteger(id)));
-  const candidates = prepared.filter(({ observation }) => selected.has(observation.student.Id));
+  const candidates = prepared.rows.filter(({ studentId }) => selected.has(studentId));
   const result: StudentScanImportResult = {
     updatedStudentIds: [],
     skippedStudentIds: [],
@@ -754,23 +881,16 @@ export async function applyStudentScan(
   };
   const history: PlanHistoryChange[] = [];
   await db.transaction('rw', db.forms, async () => {
-    const existing = await db.forms.bulkGet(
-      candidates.map(({ observation }) => observation.student.Id),
-    );
+    const existing = await db.forms.bulkGet(candidates.map(({ studentId }) => studentId));
     const writes: FormRecord[] = [];
-    candidates.forEach(({ observation, before, canApply }, index) => {
-      const studentId = observation.student.Id;
+    candidates.forEach(({ studentId, before, next: preparedNext }, index) => {
       const current = existing[index];
       // A concurrent manual edit or import requires a fresh review, not an unseen merge.
-      if (
-        !canApply ||
-        !isNewerObservation(observation.observedAt, current) ||
-        !sameValue(current, before)
-      ) {
+      if (!preparedNext || !sameValue(current, before)) {
         result.skippedStudentIds.push(studentId);
         return;
       }
-      const { next } = mergeObservation(observation, current);
+      const next = structuredClone(preparedNext);
       writes.push(next);
       result.updatedRecords[studentId] = next;
       result.updatedStudentIds.push(studentId);

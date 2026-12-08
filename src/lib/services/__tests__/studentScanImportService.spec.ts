@@ -47,7 +47,11 @@ vi.mock('@/lib/db/database', () => {
 });
 vi.mock('../planHistoryService', () => ({ recordPlanHistoryEvent: state.history }));
 
-import { applyStudentScan, previewStudentScan } from '../studentScanImportService';
+import {
+  applyStudentScan,
+  previewStudentScan,
+  scopeStudentScanPreview,
+} from '../studentScanImportService';
 
 const EARLY = '2026-11-27T12:00:00Z';
 const LATE = '2026-11-28T12:00:00Z';
@@ -91,6 +95,99 @@ beforeEach(() => {
   state.transactions = [];
   state.bulkPut.mockClear();
   state.history.mockClear();
+});
+
+describe('partial student scan imports', () => {
+  it('allows different categories from one capture and preserves manual edits to an applied field', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      isOwned: false,
+      characterLevels: { current: 80, target: 90 },
+      bondDetailData: { currentBond: 12, targetBond: 14 },
+    });
+    const text = scan([row(10000, { bond: 16, ex: 3, gear1: 4, level: 85 })]);
+    const bond = scopeStudentScanPreview(await previewStudentScan(text), ['bond']);
+    expect(bond.students[0].changes.map(({ field }) => field)).toEqual(['bond']);
+    await applyStudentScan(bond, [10000]);
+    const saved = state.forms.get(10000)!;
+    expect(saved.bondDetailData).toMatchObject({ currentBond: 16, targetBond: 16 });
+    expect(saved).toMatchObject({ isOwned: false, characterLevels: { current: 80, target: 90 } });
+    expect(saved.scanObservation).toEqual({
+      fieldObservedAt: { bond: new Date(LATE).toISOString() },
+    });
+
+    saved.bondDetailData!.currentBond = 17;
+    const remaining = await previewStudentScan(text);
+    const repeatedBond = scopeStudentScanPreview(remaining, ['bond']);
+    expect(repeatedBond.students[0].canApply).toBe(false);
+    const skills = scopeStudentScanPreview(remaining, ['skills']);
+    expect(skills.students[0].review?.fields.map(({ field }) => field)).toEqual(['ex']);
+    await applyStudentScan(skills, [10000]);
+    expect(state.forms.get(10000)?.skillLevels?.Ex.current).toBe(3);
+
+    await applyStudentScan(await previewStudentScan(text), [10000]);
+    expect(state.forms.get(10000)).toMatchObject({
+      isOwned: true,
+      characterLevels: { current: 85, target: 90 },
+      bondDetailData: { currentBond: 17 },
+      equipmentLevels: { Hat: { current: 4 } },
+      scanObservation: { observedAt: new Date(LATE).toISOString() },
+    });
+  });
+
+  it('compares partial fields and legacy whole scans to their own freshness timestamps', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      bondDetailData: { currentBond: 19 },
+      scanObservation: { observedAt: EARLY },
+    });
+    const stale = scopeStudentScanPreview(
+      await previewStudentScan(scan([row(10000, { bond: 10 }, { observedAt: EARLY })])),
+      ['bond'],
+    );
+    expect(stale.students[0].canApply).toBe(false);
+
+    const newBond = scopeStudentScanPreview(
+      await previewStudentScan(scan([row(10000, { bond: 24 }, { observedAt: LATER })])),
+      ['bond'],
+    );
+    await applyStudentScan(newBond, [10000]);
+    const earlierFull = await previewStudentScan(scan([row(10000, { bond: 20, level: 50 })]));
+    expect(earlierFull.students[0].changes.map(({ field }) => field)).not.toContain('bond');
+    await applyStudentScan(earlierFull, [10000]);
+    expect(state.forms.get(10000)).toMatchObject({
+      bondDetailData: { currentBond: 24 },
+      characterLevels: { current: 50 },
+      scanObservation: {
+        observedAt: new Date(LATE).toISOString(),
+        fieldObservedAt: { bond: new Date(LATER).toISOString() },
+      },
+    });
+  });
+
+  it('requires the saved or included level to support equipped gear and skips unchanged scoped rows', async () => {
+    state.forms.set(10000, { studentId: 10000, characterLevels: { current: 1, target: 1 } });
+    state.forms.set(10001, { studentId: 10001, bondDetailData: { currentBond: 13 } });
+    const base = await previewStudentScan(
+      scan([row(10000, { level: 21, gear3: 3 }), row(10001, { bond: 13 })]),
+    );
+    const emptyScope = scopeStudentScanPreview(base, []);
+    expect((await applyStudentScan(emptyScope, [10000])).updatedStudentIds).toEqual([]);
+    const gear = scopeStudentScanPreview(base, ['gear']);
+    expect(gear.students[0].canApply).toBe(false);
+    expect(gear.students[0].warnings.some((warning) => warning.includes('Include Level'))).toBe(
+      true,
+    );
+    const bond = scopeStudentScanPreview(base, ['bond']);
+    expect(bond.students[1].canApply).toBe(false);
+    expect((await applyStudentScan(bond, [10001])).skippedStudentIds).toEqual([10001]);
+    const gearAndLevel = scopeStudentScanPreview(base, ['gear', 'level']);
+    await applyStudentScan(gearAndLevel, [10000]);
+    expect(state.forms.get(10000)).toMatchObject({
+      characterLevels: { current: 21 },
+      equipmentLevels: { Watch: { current: 3 } },
+    });
+  });
 });
 
 describe('student scanner preview', () => {

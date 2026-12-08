@@ -7,6 +7,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
+  scope: vi.fn(),
   apply: vi.fn(),
   catalog: vi.fn(),
   cache: vi.fn(),
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../services/studentScanImportService', () => ({
   previewStudentScan: mocks.preview,
+  scopeStudentScanPreview: mocks.scope,
   applyStudentScan: mocks.apply,
 }));
 vi.mock('../../services/dbService', () => ({ getAllStudentsAsRecord: mocks.catalog }));
@@ -25,6 +27,17 @@ import { useStudentScanImport } from '../useStudentScanImport';
 beforeEach(() => vi.clearAllMocks());
 
 describe('student scan import hook', () => {
+  it('unwraps the base preview when preparing a field scope', () => {
+    const preview: StudentScanImportPreview = { students: [], warnings: [], skippedRows: 0 };
+    const scoped = { ...preview };
+    mocks.scope.mockReturnValue(scoped);
+
+    const hook = useStudentScanImport();
+    expect(hook.scopeScanPreview(ref(preview).value, ['bond'])).toBe(scoped);
+    expect(mocks.scope).toHaveBeenCalledExactlyOnceWith(preview, ['bond']);
+    expect(mocks.apply).not.toHaveBeenCalled();
+  });
+
   it('unwraps reactive previews and refreshes card and cost caches only after commit', async () => {
     const preview: StudentScanImportPreview = { students: [], warnings: [], skippedRows: 0 };
     const records = { 10000: { studentId: 10000, characterLevels: { current: 80, target: 90 } } };
