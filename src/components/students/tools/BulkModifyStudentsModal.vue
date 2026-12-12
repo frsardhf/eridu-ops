@@ -220,13 +220,23 @@ function buildPatchFromFields(): BulkFormPatch {
 }
 
 const formPatch = computed(buildPatchFromFields);
+const gradeSkippedCount = computed(() => {
+  const grade = formPatch.value.gradeLevel;
+  if (grade === null) return 0;
+  return props.students.filter(
+    (student) => selectedIdSet.value.has(student.Id) && grade < student.StarGrade,
+  ).length;
+});
+
 const weaponLevelSkippedCount = computed(() => {
   const { exclusiveWeaponLevel, gradeLevel } = formPatch.value;
   if (!isFormDataLoaded.value || exclusiveWeaponLevel === null) return 0;
   return props.students.filter((student) => {
     if (!selectedIdSet.value.has(student.Id)) return false;
     const grade =
-      gradeLevel ?? allFormData.value[student.Id]?.gradeLevels?.current ?? student.StarGrade;
+      gradeLevel !== null && gradeLevel >= student.StarGrade
+        ? gradeLevel
+        : (allFormData.value[student.Id]?.gradeLevels?.current ?? student.StarGrade);
     return exclusiveWeaponLevel > getExclusiveWeaponMaxLevel(grade);
   }).length;
 });
@@ -235,6 +245,7 @@ const hasAnyPatchValue = computed(() =>
   Object.entries(formPatch.value).some(
     ([field, value]) =>
       value != null &&
+      (field !== 'gradeLevel' || gradeSkippedCount.value < selectedCount.value) &&
       (field !== 'exclusiveWeaponLevel' || weaponLevelSkippedCount.value < selectedCount.value),
   ),
 );
@@ -823,6 +834,9 @@ async function submitBulkModify() {
                   <span class="grade-star-count">{{ gradeStarDisplay.starCount }}</span>
                 </span>
               </div>
+              <span v-if="gradeSkippedCount > 0" class="field-label" role="status">
+                {{ $t('bulkModify.gradeSkipped', { count: gradeSkippedCount }) }}
+              </span>
             </div>
 
             <div class="field-group">

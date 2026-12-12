@@ -707,6 +707,49 @@ describe('student scanner apply', () => {
     expect(state.forms.get(10001)?.gradeLevels?.current).toBe(2);
   });
 
+  it.each([
+    { grade: 6, level: 30, current: { ue_level: 40 }, missing: 'ue', conflict: 'ue_level' },
+    { grade: 9, level: 60, current: { ue: 1 }, missing: 'ue_level', conflict: 'grade' },
+  ])(
+    'keeps a consistent saved pair when $missing is missing and the other value conflicts',
+    async ({ grade, level, current, missing, conflict }) => {
+      state.forms.set(10000, {
+        studentId: 10000,
+        gradeLevels: { current: grade, target: 9 },
+        exclusiveWeaponLevels: { current: level },
+      });
+      const preview = await previewStudentScan(
+        scan([
+          row(
+            10000,
+            { star: 5, bond: 13, ...current },
+            {
+              missing: [missing],
+              availability: { exclusiveWeapon: 'equipped', limitBreakthrough: true },
+            },
+          ),
+        ]),
+      );
+      expect(preview.students[0].review?.fields).toContainEqual(
+        expect.objectContaining({ field: conflict, status: 'conflicting' }),
+      );
+      const saved = (await applyStudentScan(preview, [10000])).updatedRecords[10000];
+      expect(saved.gradeLevels).toEqual({ current: grade, target: 9 });
+      expect(saved.exclusiveWeaponLevels?.current).toBe(level);
+      expect(saved.scanObservation?.availability?.weaponUpgrade).toBeUndefined();
+      expect(saved.bondDetailData?.currentBond).toBe(13);
+    },
+  );
+
+  it('accepts a readable level within the saved weapon cap when the rank is missing', async () => {
+    state.forms.set(10000, { studentId: 10000, gradeLevels: { current: 7, target: 8 } });
+    const preview = await previewStudentScan(
+      scan([row(10000, { star: 5, ue_level: 40 }, { missing: ['ue'] })]),
+    );
+    const saved = (await applyStudentScan(preview, [10000])).updatedRecords[10000];
+    expect(saved.exclusiveWeaponLevels?.current).toBe(40);
+  });
+
   it('ignores a level above the read weapon grade cap', async () => {
     const preview = await previewStudentScan(scan([row(10000, { ue: 1, ue_level: 31 })]));
     expect(preview.students[0].warnings).toContain(

@@ -103,6 +103,7 @@ function updateWeaponLevel(event: Event) {
           <StarRatingGroup
             class="current-group"
             :stars="currentStars"
+            :min="student.StarGrade"
             :label-prefix="$t('current')"
             @select="updateCurrentGrade"
           />
@@ -111,6 +112,7 @@ function updateWeaponLevel(event: Event) {
             v-if="!isMaxGrade"
             class="target-group"
             :stars="targetStars"
+            :min="student.StarGrade"
             :label-prefix="$t('target')"
             @select="updateTargetGrade"
           />

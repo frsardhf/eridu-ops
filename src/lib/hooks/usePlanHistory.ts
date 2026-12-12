@@ -1,6 +1,8 @@
 import { ref } from 'vue';
 import type { PlanHistoryChange, PlanHistoryRecord } from '../db/database';
 import { getRecordedExclusiveWeaponLevel } from '../db/normalizeStudentForm';
+import { AVAILABILITY_FIELDS } from '../constants/studentScanFields';
+import { resolveFourthGearState } from '../utils/studentAvailabilityUtils';
 import {
   clearPlanHistory as clearPlanHistoryRecords,
   getPlanHistory,
@@ -45,6 +47,7 @@ export type PlanHistoryField =
   | 'potential'
   | 'equipment'
   | 'grade'
+  | 'availability'
   | 'exclusiveGear'
   | 'bond'
   | 'gifts'
@@ -131,6 +134,13 @@ function isSameFieldValue(
 function formatTransition(before: string | number, after: string | number, label?: string): string {
   const path = label ? 'planHistory.details.labeledTransition' : 'planHistory.details.transition';
   return $t(path, { label: label ?? '', before, after });
+}
+
+function formatBadge(value: boolean | number | string | undefined) {
+  if (value === undefined) return $t('studentScan.noValue');
+  if (typeof value === 'number') return `UE${value}`;
+  if (typeof value === 'boolean') return $t(value ? 'studentScan.yes' : 'studentScan.no');
+  return $t(`studentScan.gearStates.${value}`);
 }
 
 function formatPairChanges(
@@ -427,6 +437,31 @@ export function getPlanHistoryChangeDetails(
     );
   }
   if (gradeChanges.length > 0) groups.push({ field: 'grade', changes: gradeChanges });
+
+  const badges: string[] = [];
+  const previous = change.before.scanObservation?.availability;
+  const next = change.after.scanObservation?.availability;
+  for (const [key, field] of AVAILABILITY_FIELDS) {
+    if (previous?.[key] === next?.[key]) continue;
+    const before =
+      key === 'fourthGear'
+        ? resolveFourthGearState(previous?.fourthGear, change.before.exclusiveGearLevel?.current)
+        : previous?.[key];
+    const after =
+      key === 'fourthGear'
+        ? resolveFourthGearState(next?.fourthGear, change.after.exclusiveGearLevel?.current)
+        : next?.[key];
+    if (before !== after) {
+      badges.push(
+        formatTransition(
+          formatBadge(before),
+          formatBadge(after),
+          $t(`studentScan.fields.${field}`),
+        ),
+      );
+    }
+  }
+  if (badges.length) groups.push({ field: 'availability', changes: badges });
 
   if (
     !isSameFieldValue(

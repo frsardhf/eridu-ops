@@ -5,6 +5,36 @@ import { getPlanHistoryChangeDetails, type PlanHistoryChange } from '../usePlanH
 import { DEFAULT_OTHER_EXP } from '../../../types/gift';
 
 describe('getPlanHistoryChangeDetails', () => {
+  it('describes a badge-only scan and ignores observation time changes', () => {
+    const availability = { observedAt: '2026-11-25T00:00:00Z', unlockMystic: false };
+    const before = { studentId: 1, scanObservation: { availability } };
+    const after = {
+      studentId: 1,
+      scanObservation: {
+        availability: { ...availability, observedAt: '2026-11-26T00:00:00Z', weaponUpgrade: 3 },
+      },
+    };
+    expect(getPlanHistoryChangeDetails({ studentId: 1, before, after })).toEqual([
+      { field: 'availability', changes: ['Weapon upgrade: Not recorded → UE3'] },
+    ]);
+  });
+
+  it('reports equipped when the fourth gear tier replaces a ready badge', () => {
+    const details = getPlanHistoryChangeDetails({
+      studentId: 1,
+      before: {
+        studentId: 1,
+        scanObservation: {
+          availability: { observedAt: '2026-11-25T00:00:00Z', fourthGear: 'available' },
+        },
+      },
+      after: { studentId: 1, exclusiveGearLevel: { current: 1, target: 1 } },
+    });
+    expect(details.find(({ field }) => field === 'availability')?.changes).toEqual([
+      'Fourth gear: Ready to equip → Equipped',
+    ]);
+  });
+
   it('describes future-planning changes separately from recruitment', () => {
     expect(
       getPlanHistoryChangeDetails({

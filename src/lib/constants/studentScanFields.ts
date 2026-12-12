@@ -2,6 +2,12 @@ export const STUDENT_SCAN_CATEGORIES = ['level', 'bond', 'skills', 'gear'] as co
 
 export type StudentScanCategory = (typeof STUDENT_SCAN_CATEGORIES)[number];
 
+export const AVAILABILITY_FIELDS = [
+  ['unlockMystic', 'mystic_marker'],
+  ['fourthGear', 'gear4_state'],
+  ['weaponUpgrade', 'weapon_upgrade'],
+] as const;
+
 const categoryByField: Readonly<Partial<Record<string, StudentScanCategory>>> = {
   level: 'level',
   bond: 'bond',

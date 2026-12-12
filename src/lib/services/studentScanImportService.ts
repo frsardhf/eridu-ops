@@ -1,6 +1,10 @@
 import { db, type FormRecord, type PlanHistoryChange } from '../db/database';
 import { getPrimaryStudentId } from '../constants/linkedStudents';
-import { studentScanCategory, type StudentScanCategory } from '../constants/studentScanFields';
+import {
+  AVAILABILITY_FIELDS,
+  studentScanCategory,
+  type StudentScanCategory,
+} from '../constants/studentScanFields';
 import { getRecordedExclusiveWeaponLevel, normalizeStudentForm } from '../db/normalizeStudentForm';
 import {
   getExclusiveWeaponMaxLevel,
@@ -24,11 +28,6 @@ export type { StudentScanCategory } from '../constants/studentScanFields';
 
 type DisplayValue = number | boolean | string;
 type Availability = NonNullable<NonNullable<FormRecord['scanObservation']>['availability']>;
-const AVAILABILITY_FIELDS = [
-  ['unlockMystic', 'mystic_marker'],
-  ['fourthGear', 'gear4_state'],
-  ['weaponUpgrade', 'weapon_upgrade'],
-] as const;
 
 export interface StudentScanImportChange {
   field: string;
@@ -734,6 +733,27 @@ function selectObservation(
   }
 
   const warnings = [...observation.warnings];
+  const reviewIssues = observation.reviewIssues.filter(([field]) =>
+    allows(REVIEW_FIELD_ALIASES.get(field) ?? field),
+  );
+
+  // A partial read must also fit the other half of the pair already in the planner.
+  if (values.ue !== undefined || values.ue_level !== undefined) {
+    const grade =
+      values.ue === undefined
+        ? (before?.gradeLevels?.current ?? observation.student.StarGrade)
+        : WEAPON_STAR_THRESHOLD + values.ue;
+    const level = values.ue_level ?? getRecordedExclusiveWeaponLevel(before);
+    if (level !== undefined && level > getExclusiveWeaponMaxLevel(grade)) {
+      reviewIssues.push([values.ue === undefined ? 'ue_level' : 'grade', 'conflicting']);
+      warnings.push(
+        'Weapon rank and level cannot be combined with the saved values. Both were kept unchanged.',
+      );
+      delete values.ue;
+      delete values.ue_level;
+      delete availability.weaponUpgrade;
+    }
+  }
   if (categories || hasNewerField('level')) {
     const level = values.level ?? before?.characterLevels?.current ?? 1;
     for (let index = 0; index < 3; index++) {
@@ -753,9 +773,7 @@ function selectObservation(
     values,
     availability,
     weaponAbsent: categories ? undefined : observation.weaponAbsent,
-    reviewIssues: observation.reviewIssues.filter(([field]) =>
-      allows(REVIEW_FIELD_ALIASES.get(field) ?? field),
-    ),
+    reviewIssues,
     warnings,
   };
 }

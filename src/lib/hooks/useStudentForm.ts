@@ -518,7 +518,13 @@ export function useStudentForm(studentRef: Ref<StudentProps>, opts: UseStudentFo
   }
 
   function handleGradeUpdate(current: number, target: number) {
-    if (current < 1 || current > MAX_GRADE || target < current || target > MAX_GRADE) return;
+    if (
+      current < (student()?.StarGrade ?? 1) ||
+      current > MAX_GRADE ||
+      target < current ||
+      target > MAX_GRADE
+    )
+      return;
     if (!gradeLevels.value) return;
     const level = exclusiveWeaponLevels.value.current;
     if (

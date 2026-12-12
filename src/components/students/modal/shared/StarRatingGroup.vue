@@ -3,6 +3,7 @@ import StarIcon from '@/components/shared/StarIcon.vue';
 
 const props = defineProps<{
   stars: { position: number; active: boolean; isGold: boolean }[];
+  min: number;
   labelPrefix: string;
 }>();
 
@@ -19,6 +20,7 @@ const emit = defineEmits<{
       class="grade-star-button"
       :class="[star.isGold ? 'gold-star' : 'blue-star', { active: star.active }]"
       type="button"
+      :disabled="star.position < props.min"
       :aria-label="`${props.labelPrefix} ${star.position}`"
       @click="emit('select', star.position)"
     >

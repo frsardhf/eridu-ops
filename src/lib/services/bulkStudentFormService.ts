@@ -428,10 +428,15 @@ export async function applyBulkStudentFormPatch(
       const student = studentsById.get(studentId);
       if (!student) return;
 
+      let applicable = patch;
+      if (patch.gradeLevel !== null && patch.gradeLevel < student.StarGrade) {
+        applicable = { ...patch, gradeLevel: null };
+        if (Object.values(applicable).every((value) => value == null)) return;
+      }
       const existing = existingForms[index];
       const base = normalizeStudentForm(existing ?? buildDefaultFormData(student));
       if (existing) existingFormsById.set(studentId, base);
-      const next = applyPatchToForm(student, base, patch);
+      const next = applyPatchToForm(student, base, applicable);
       updatedRows.push(next);
       updatedMap[studentId] = next;
     });

@@ -754,6 +754,7 @@ const en = {
       potential: 'Potential',
       equipment: 'Equipment',
       grade: 'Grade',
+      availability: 'Scan badges',
       exclusiveGear: 'Exclusive gear',
       bond: 'Bond',
       gifts: 'Gift plan',
@@ -978,6 +979,7 @@ const en = {
     overwriteWarningSuffix:
       ' selected students already have non-default saved form data. Filled fields will replace those values.',
     weaponLevelSkipped: 'Weapon level will be skipped for {count} selected students.',
+    gradeSkipped: 'Skipping grade for {count} students whose starting grade is higher.',
     applying: 'Applying...',
     apply: 'Apply Bulk Update',
   },
@@ -1886,6 +1888,7 @@ const jp: TranslationTree = {
       potential: '能力解放',
       equipment: '装備',
       grade: '星ランク',
+      availability: 'スキャンバッジ',
       exclusiveGear: '固有装備',
       bond: '絆',
       gifts: 'ギフトプラン',
@@ -2079,6 +2082,7 @@ const jp: TranslationTree = {
   bulkModify: {
     title: '生徒の一括変更',
     weaponLevelSkipped: '選択した生徒のうち{count}人の固有武器レベルは更新されません。',
+    gradeSkipped: '初期星級を下回るため、{count}人の星級は更新されません。',
     studentSelection: '生徒選択',
     selected: '選択済み',
     filters: {
@@ -3019,6 +3023,7 @@ const kr: TranslationTree = {
       potential: '잠재력',
       equipment: '장비',
       grade: '성급',
+      availability: '스캔 배지',
       exclusiveGear: '고유 장비',
       bond: '인연',
       gifts: '선물 플랜',
@@ -3210,6 +3215,7 @@ const kr: TranslationTree = {
   bulkModify: {
     title: '학생 일괄 변경',
     weaponLevelSkipped: '선택한 학생 중 {count}명의 고유 무기 레벨은 변경되지 않습니다.',
+    gradeSkipped: '초기 성급보다 낮아 학생 {count}명의 성급은 변경되지 않습니다.',
     studentSelection: '학생 선택',
     selected: '선택됨',
     filters: {

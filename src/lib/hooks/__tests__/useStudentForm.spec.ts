@@ -188,6 +188,7 @@ describe('student form hydration when navigating students', () => {
   it('uses the active student defaults for ownership-only records', async () => {
     const { selected, form } = mountForm();
     await form.loadFromIndexedDB();
+    form.handleGradeUpdate(1, 2);
     expect(form.gradeLevels.value).toEqual({ current: 3, target: 3 });
 
     selected.value = secondStudent;

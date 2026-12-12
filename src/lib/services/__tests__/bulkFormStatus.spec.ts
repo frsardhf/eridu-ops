@@ -168,6 +168,35 @@ describe('bulk progression pairs', () => {
 });
 
 describe('bulk current exclusive weapon level', () => {
+  it('leaves a student untouched if the only edit is below their starting grade', async () => {
+    const result = await applyBulkStudentFormPatch([student], [student.Id], {
+      ...emptyPatch,
+      gradeLevel: 1,
+    });
+    expect(result).toEqual({});
+    expect(storage.bulkPut).not.toHaveBeenCalled();
+  });
+
+  it('skips grades below starting rarity and applies other valid edits in a mixed selection', async () => {
+    const oneStar = { ...student, Id: 2, StarGrade: 1 };
+    storage.forms = [
+      {
+        studentId: 1,
+        gradeLevels: { current: 7, target: 9 },
+        exclusiveWeaponLevels: { current: 40 },
+      },
+    ];
+    const result = await applyBulkStudentFormPatch([student, oneStar], [1, 2], {
+      ...emptyPatch,
+      gradeLevel: 2,
+      bondLevel: 10,
+    });
+    expect(result[1].gradeLevels).toEqual({ current: 7, target: 9 });
+    expect(result[1].exclusiveWeaponLevels?.current).toBe(40);
+    expect(result[1].bondDetailData?.currentBond).toBe(10);
+    expect(result[2].gradeLevels).toEqual({ current: 2, target: 2 });
+  });
+
   it('records an explicit Lv. 1 only on students with an equipped weapon', async () => {
     const lockedStudent = { ...student, Id: 2 };
     storage.forms = [
