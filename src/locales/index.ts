@@ -685,6 +685,8 @@ const en = {
     skippedCount: '{count} selected students skipped.',
     unlockMystic: 'Mystic unlock available',
     fourthGearAvailable: 'Fourth gear ready to equip',
+    equipWeaponReady: 'UE1 ready to equip',
+    weaponBreakthroughReady: 'UE{from} → UE{to} available',
     observedAt: 'Observed {date}',
     availabilityTitle: 'Observed availability',
     fields: {
@@ -705,6 +707,7 @@ const en = {
       talent_healing: 'Healing talent',
       mystic_marker: 'Mystic unlock available',
       gear4_state: 'Fourth gear',
+      weapon_upgrade: 'Weapon upgrade',
       observedAt: 'Observation time',
     },
     gearStates: {
@@ -1815,6 +1818,8 @@ const jp: TranslationTree = {
     skippedCount: '選択した生徒のうち{count}人をスキップしました。',
     unlockMystic: '神秘解放が可能',
     fourthGearAvailable: '4つ目の装備を装着可能',
+    equipWeaponReady: 'UE1を装備可能',
+    weaponBreakthroughReady: 'UE{from} → UE{to}に限界突破可能',
     observedAt: '観測日時：{date}',
     availabilityTitle: 'スキャン時に確認した状態',
     fields: {
@@ -1835,6 +1840,7 @@ const jp: TranslationTree = {
       talent_healing: '治癒力の能力解放',
       mystic_marker: '神秘解放が可能',
       gear4_state: '4つ目の装備',
+      weapon_upgrade: '固有武器の強化',
       observedAt: '観測日時',
     },
     gearStates: { empty: '未装着', equipped: '装着済み', available: '装着可能', unknown: '不明' },
@@ -2936,6 +2942,8 @@ const kr: TranslationTree = {
     skippedCount: '선택한 학생 {count}명을 건너뛰었습니다.',
     unlockMystic: '신비 해방 가능',
     fourthGearAvailable: '네 번째 장비 장착 가능',
+    equipWeaponReady: 'UE1 장착 가능',
+    weaponBreakthroughReady: 'UE{from} → UE{to} 한계돌파 가능',
     observedAt: '관측 일시: {date}',
     availabilityTitle: '스캔에서 확인한 상태',
     fields: {
@@ -2956,6 +2964,7 @@ const kr: TranslationTree = {
       talent_healing: '치유력 재능',
       mystic_marker: '신비 해방 가능',
       gear4_state: '네 번째 장비',
+      weapon_upgrade: '고유 무기 강화',
       observedAt: '관측 일시',
     },
     gearStates: {

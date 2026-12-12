@@ -72,7 +72,9 @@ export interface FormRecord {
       observedAt: string;
       unlockMystic?: boolean;
       fourthGear?: 'empty' | 'available' | 'equipped' | 'unknown';
-      fieldObservedAt?: Partial<Record<'unlockMystic' | 'fourthGear', string>>;
+      /** Next UE rank confirmed available, or false when confirmed unavailable. */
+      weaponUpgrade?: number | false;
+      fieldObservedAt?: Partial<Record<'unlockMystic' | 'fourthGear' | 'weaponUpgrade', string>>;
     };
   };
 }

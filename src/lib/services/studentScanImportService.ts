@@ -27,6 +27,7 @@ type Availability = NonNullable<NonNullable<FormRecord['scanObservation']>['avai
 const AVAILABILITY_FIELDS = [
   ['unlockMystic', 'mystic_marker'],
   ['fourthGear', 'gear4_state'],
+  ['weaponUpgrade', 'weapon_upgrade'],
 ] as const;
 
 export interface StudentScanImportChange {
@@ -79,8 +80,9 @@ interface Observation {
   student: StudentProps;
   observedAt: string;
   values: Record<string, number>;
-  availability: Pick<Availability, 'unlockMystic' | 'fourthGear'>;
+  availability: Pick<Availability, (typeof AVAILABILITY_FIELDS)[number][0]>;
   weaponAbsent?: true;
+  weaponEquipped?: true;
   reviewIssues: Array<[string, NonNullable<StudentScanReviewField['status']>]>;
   warnings: string[];
 }
@@ -237,6 +239,7 @@ function parseObservation(
   }
 
   let weaponState: 'absent' | 'equipped' | undefined;
+  let limitBreakthrough: boolean | undefined;
   if (row.availability !== undefined && !isRecord(row.availability)) {
     observation.warnings.push('Invalid availability data was ignored.');
   } else if (isRecord(row.availability)) {
@@ -266,6 +269,19 @@ function parseObservation(
       const value = availability.exclusiveWeapon;
       if (value === 'absent' || value === 'equipped') weaponState = value;
       else observation.warnings.push('Invalid exclusiveWeapon availability was ignored.');
+    }
+    if (
+      Object.hasOwn(availability, 'limitBreakthrough') &&
+      !blocked(
+        'availability',
+        'limitBreakthrough',
+        'availability.limitBreakthrough',
+        'weapon_upgrade',
+      )
+    ) {
+      if (typeof availability.limitBreakthrough === 'boolean')
+        limitBreakthrough = availability.limitBreakthrough;
+      else observation.warnings.push('Invalid Limit Breakthrough availability was ignored.');
     }
   }
   const weaponAbsent =
@@ -297,6 +313,7 @@ function parseObservation(
     delete observation.values.ue;
     delete observation.values.ue_level;
     delete observation.values.star;
+    weaponState = undefined;
     observation.warnings.push(
       'Student stars and weapon stars contradict each other; both were ignored.',
     );
@@ -313,6 +330,24 @@ function parseObservation(
     observation.warnings.push(
       'Invalid ue_level was ignored (above the Exclusive Weapon level cap).',
     );
+  }
+  const { ue, star } = observation.values;
+  if (
+    observation.weaponAbsent &&
+    weaponState === 'absent' &&
+    star === WEAPON_STAR_THRESHOLD &&
+    limitBreakthrough !== true &&
+    !blocked('weapon_upgrade')
+  ) {
+    observation.availability.weaponUpgrade = 1;
+  } else if (weaponState === 'equipped' && !weaponAbsent) {
+    observation.weaponEquipped = true;
+    if (
+      ue !== undefined &&
+      ue < MAX_GRADE - WEAPON_STAR_THRESHOLD &&
+      limitBreakthrough !== undefined
+    )
+      observation.availability.weaponUpgrade = limitBreakthrough ? ue + 1 : false;
   }
   if (
     ((observation.values.gear_bond ?? 0) > 0 &&
@@ -458,9 +493,21 @@ function mergeObservation(
   const observedFourthGear = tierEstablishesState
     ? resolveFourthGearState(suppliedFourthGear, gearBond)
     : suppliedFourthGear;
+  const previousWeaponUpgrade = previousAvailability?.weaponUpgrade;
+  const surpassedWeaponUpgrade =
+    typeof previousWeaponUpgrade === 'number' &&
+    grade !== undefined &&
+    grade !== WEAPON_STAR_THRESHOLD + previousWeaponUpgrade - 1;
+  const observedWeaponUpgrade =
+    observation.availability.weaponUpgrade ?? (surpassedWeaponUpgrade ? false : undefined);
   for (const [key, field] of AVAILABILITY_FIELDS) {
     const previousValue = previousAvailability?.[key];
-    const value = key === 'fourthGear' ? observedFourthGear : observation.availability[key];
+    const value =
+      key === 'fourthGear'
+        ? observedFourthGear
+        : key === 'weaponUpgrade'
+          ? observedWeaponUpgrade
+          : observation.availability[key];
     const previousTime = timestamp(
       previousAvailability?.fieldObservedAt?.[key] ??
         (previousValue === undefined ? undefined : previousAvailability?.observedAt),
@@ -525,6 +572,8 @@ const REVIEW_FIELD_ALIASES = new Map([
   ['ue', 'grade'],
   ['exclusiveWeapon', 'ue_level'],
   ['availability.exclusiveWeapon', 'ue_level'],
+  ['limitBreakthrough', 'weapon_upgrade'],
+  ['availability.limitBreakthrough', 'weapon_upgrade'],
   ['unlockMystic', 'mystic_marker'],
   ['availability.unlockMystic', 'mystic_marker'],
   ['fourthGear', 'gear4_state'],
@@ -558,6 +607,7 @@ function getReviewValues(student: StudentProps, record?: FormRecord) {
       ),
     },
     mystic_marker: { current: availability?.unlockMystic },
+    weapon_upgrade: { current: availability?.weaponUpgrade },
     observedAt: { current: record?.scanObservation?.observedAt },
   };
   for (const [field, type] of SKILLS) values[field] = record?.skillLevels?.[type];
@@ -675,6 +725,14 @@ function selectObservation(
     if (value !== undefined && allows(field)) Object.assign(availability, { [key]: value });
   }
 
+  if (
+    observation.weaponEquipped &&
+    before?.scanObservation?.availability?.weaponUpgrade === 1 &&
+    allows('weapon_upgrade')
+  ) {
+    availability.weaponUpgrade ??= false;
+  }
+
   const warnings = [...observation.warnings];
   if (categories || hasNewerField('level')) {
     const level = values.level ?? before?.characterLevels?.current ?? 1;
@@ -722,16 +780,40 @@ function preparePreview(
   const prepared: PreparedRow[] = [];
   const scoped = categories !== undefined;
   for (const { observation, before } of source.rows) {
-    const selected = selectObservation(observation, before, categories);
+    let selected = selectObservation(observation, before, categories);
     const warnings = selected.warnings;
     const isFresh = isNewerObservation(observation.observedAt, before);
+    const weaponUpgrade = selected.availability.weaponUpgrade;
+    // A capture accepted before weapon badges existed can supply the missing badge alone.
+    const backfillWeaponUpgrade =
+      !scoped &&
+      !isFresh &&
+      before?.isOwned === true &&
+      observation.observedAt === timestamp(before.scanObservation?.observedAt) &&
+      before.scanObservation?.availability?.weaponUpgrade === undefined &&
+      typeof weaponUpgrade === 'number' &&
+      before.gradeLevels?.current === WEAPON_STAR_THRESHOLD + weaponUpgrade - 1;
+    if (backfillWeaponUpgrade) {
+      selected = {
+        ...selected,
+        values: {},
+        availability: { weaponUpgrade },
+        weaponAbsent: undefined,
+        reviewIssues: [],
+      };
+    }
     const hasValues = hasObservedValues(selected);
-    if (!isFresh) warnings.push('An equal or newer scan observation is already stored.');
+    if (!isFresh && !backfillWeaponUpgrade)
+      warnings.push('An equal or newer scan observation is already stored.');
     else if (!hasValues && (!scoped || hasObservedValues(observation))) {
       warnings.push('No supported, unambiguous observed fields are available.');
     }
-    const merged = isFresh && hasValues ? mergeObservation(selected, before, scoped) : undefined;
-    const review = buildReview(selected, before, merged, isFresh, scoped);
+    const isApplicable = isFresh || backfillWeaponUpgrade;
+    const merged =
+      isApplicable && hasValues
+        ? mergeObservation(selected, before, scoped || backfillWeaponUpgrade)
+        : undefined;
+    const review = buildReview(selected, before, merged, isApplicable, scoped);
     // A partial import applies visible changes rather than capture-date-only rows.
     const next = !scoped || review.fields.some(({ status }) => !status) ? merged?.next : undefined;
     if (!next) preview.skippedRows++;

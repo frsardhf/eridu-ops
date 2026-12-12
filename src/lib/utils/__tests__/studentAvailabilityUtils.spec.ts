@@ -4,6 +4,7 @@ import {
   isUpcomingOnServer,
   resolveFourthGearState,
 } from '../studentAvailabilityUtils';
+import { MAX_GRADE, WEAPON_STAR_THRESHOLD } from '@/lib/constants/gameConstants';
 
 describe('fourth gear availability', () => {
   it('treats a known tier as equipped even when a saved ready marker lingers', () => {
@@ -18,6 +19,48 @@ describe('fourth gear availability', () => {
     expect(resolveFourthGearState('equipped', 0)).toBe('equipped');
     expect(resolveFourthGearState(undefined, 0)).toBe('empty');
     expect(resolveFourthGearState(undefined)).toBeUndefined();
+  });
+});
+
+describe('weapon upgrade availability', () => {
+  it.each(Array.from({ length: MAX_GRADE - WEAPON_STAR_THRESHOLD }, (_, i) => i + 1))(
+    'shows the UE%i action only at its exact stored prerequisite grade',
+    (next) => {
+      const availability = { observedAt: '', weaponUpgrade: next };
+      const prerequisite = WEAPON_STAR_THRESHOLD + next - 1;
+      expect(isScanUpgradeReady('weaponUpgrade', availability, undefined, prerequisite)).toBe(true);
+      expect(isScanUpgradeReady('weaponUpgrade', availability, undefined, prerequisite - 1)).toBe(
+        false,
+      );
+      expect(isScanUpgradeReady('weaponUpgrade', availability, undefined, prerequisite + 1)).toBe(
+        false,
+      );
+      expect(isScanUpgradeReady('weaponUpgrade', availability)).toBe(false);
+    },
+  );
+
+  it('hides absent, unavailable and invalid readiness values', () => {
+    expect(isScanUpgradeReady('weaponUpgrade', undefined, undefined, WEAPON_STAR_THRESHOLD)).toBe(
+      false,
+    );
+    for (const next of [
+      undefined,
+      false,
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      MAX_GRADE - WEAPON_STAR_THRESHOLD + 1,
+    ] as const) {
+      expect(
+        isScanUpgradeReady(
+          'weaponUpgrade',
+          { observedAt: '', weaponUpgrade: next },
+          undefined,
+          WEAPON_STAR_THRESHOLD,
+        ),
+      ).toBe(false);
+    }
   });
 });
 

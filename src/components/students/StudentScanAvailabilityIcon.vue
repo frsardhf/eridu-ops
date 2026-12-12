@@ -7,7 +7,7 @@ defineProps<{ upgrade: StudentScanUpgrade }>();
 <template>
   <svg aria-hidden="true" viewBox="0 0 16 16">
     <path
-      v-if="upgrade === 'unlockMystic'"
+      v-if="upgrade === 'unlockMystic' || upgrade === 'weaponUpgrade'"
       fill="currentColor"
       d="M8 2c.7 3.6 2.4 5.3 6 6-3.6.7-5.3 2.4-6 6-.7-3.6-2.4-5.3-6-6 3.6-.7 5.3-2.4 6-6Z"
     />

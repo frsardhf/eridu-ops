@@ -697,6 +697,7 @@ watch(
                     <StudentScanAvailability
                       :availability="scanAvailability"
                       :current-fourth-gear-tier="exclusiveGearLevel.current"
+                      :current-grade="gradeLevels.current"
                     />
                     <InfoSkills :student="activeStyleStudent!" :skill-levels="skillLevels" />
 

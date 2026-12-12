@@ -2,10 +2,11 @@ import type { StudentProps } from '@/types/student';
 import type { GameServer } from '@/types/server';
 import type { StudentGear } from '@/types/gear';
 import type { FormRecord } from '@/lib/db/database';
+import { MAX_GRADE, WEAPON_STAR_THRESHOLD } from '@/lib/constants/gameConstants';
 
 const RELEASE_INDEX: Record<GameServer, number> = { jp: 0, global: 1, cn: 2 };
 
-export type StudentScanUpgrade = 'unlockMystic' | 'fourthGear';
+export type StudentScanUpgrade = 'unlockMystic' | 'fourthGear' | 'weaponUpgrade';
 export type StudentScanAvailabilityData = NonNullable<
   FormRecord['scanObservation']
 >['availability'];
@@ -25,10 +26,20 @@ export function isScanUpgradeReady(
   upgrade: StudentScanUpgrade,
   availability: StudentScanAvailabilityData,
   currentFourthGearTier?: number,
+  currentGrade?: number,
 ): boolean {
-  return upgrade === 'unlockMystic'
-    ? availability?.unlockMystic === true
-    : resolveFourthGearState(availability?.fourthGear, currentFourthGearTier) === 'available';
+  if (upgrade === 'unlockMystic') return availability?.unlockMystic === true;
+  if (upgrade === 'fourthGear') {
+    return resolveFourthGearState(availability?.fourthGear, currentFourthGearTier) === 'available';
+  }
+  const next = availability?.weaponUpgrade;
+  return (
+    typeof next === 'number' &&
+    Number.isInteger(next) &&
+    next >= 1 &&
+    next <= MAX_GRADE - WEAPON_STAR_THRESHOLD &&
+    currentGrade === WEAPON_STAR_THRESHOLD + next - 1
+  );
 }
 
 export function getStudentAvailability(student: Pick<StudentProps, 'IsLimited'>): number {

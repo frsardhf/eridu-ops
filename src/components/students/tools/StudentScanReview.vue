@@ -33,6 +33,11 @@ const gearFields = ['gear1', 'gear2', 'gear3'];
 function formatValue(field: string, value: StudentScanReviewField['scanned']): string {
   if (value === null) return $t('studentScan.noValue');
   if (field === 'isOwned') return $t(value ? 'ownership.recruited' : 'ownership.notRecruited');
+  if (field === 'weapon_upgrade' && typeof value === 'number') {
+    return value === 1
+      ? $t('studentScan.equipWeaponReady')
+      : $t('studentScan.weaponBreakthroughReady', { from: value - 1, to: value });
+  }
   if (typeof value === 'boolean') return $t(value ? 'studentScan.yes' : 'studentScan.no');
   if (field === 'gear4_state') return $t(`studentScan.gearStates.${value}`);
   if (typeof value !== 'number') return String(value);
@@ -101,7 +106,8 @@ const tiles = computed(() =>
     else if (gearType && typeof iconValue === 'number' && iconValue > 0)
       icon = getEquipmentIconUrl(gearType, iconValue);
     else if (field === 'gear_bond') icon = getExclusiveGearIconUrl(props.review.exclusiveGearId);
-    else if (field === 'ue_level') icon = getWeaponIconUrl(props.review.weaponImage);
+    else if (field === 'ue_level' || field === 'weapon_upgrade')
+      icon = getWeaponIconUrl(props.review.weaponImage);
     else if (field === 'bond') icon = getBondIconUrl();
 
     const decreased = typeof saved === 'number' && typeof scanned === 'number' && scanned < saved;

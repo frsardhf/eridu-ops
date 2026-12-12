@@ -11,10 +11,21 @@ import StudentScanAvailabilityIcon from './StudentScanAvailabilityIcon.vue';
 const props = defineProps<{
   availability?: StudentScanAvailabilityData;
   currentFourthGearTier?: number;
+  currentGrade?: number;
   compact?: boolean;
 }>();
 
-const upgrades = ['unlockMystic', 'fourthGear'] as const;
+const upgrades = ['unlockMystic', 'fourthGear', 'weaponUpgrade'] as const;
+
+function upgradeLabel(upgrade: StudentScanUpgrade): string {
+  if (upgrade === 'unlockMystic') return $t('studentScan.unlockMystic');
+  if (upgrade === 'fourthGear') return $t('studentScan.fourthGearAvailable');
+  const next = props.availability?.weaponUpgrade;
+  if (typeof next !== 'number') return '';
+  return next === 1
+    ? $t('studentScan.equipWeaponReady')
+    : $t('studentScan.weaponBreakthroughReady', { from: next - 1, to: next });
+}
 
 function observedDate(field: StudentScanUpgrade): string {
   const availability = props.availability;
@@ -32,13 +43,16 @@ function observedDate(field: StudentScanUpgrade): string {
 const updates = computed(() =>
   upgrades
     .filter((upgrade) =>
-      isScanUpgradeReady(upgrade, props.availability, props.currentFourthGearTier),
+      isScanUpgradeReady(
+        upgrade,
+        props.availability,
+        props.currentFourthGearTier,
+        props.currentGrade,
+      ),
     )
     .map((upgrade) => ({
       upgrade,
-      label: $t(
-        upgrade === 'unlockMystic' ? 'studentScan.unlockMystic' : 'studentScan.fourthGearAvailable',
-      ),
+      label: upgradeLabel(upgrade),
       observed: observedDate(upgrade),
     })),
 );
@@ -63,6 +77,7 @@ const observed = computed(() => {
       <li v-for="update in updates" :key="update.upgrade">
         <span
           class="scan-availability-icon"
+          :class="{ 'scan-availability-icon--weapon': update.upgrade === 'weaponUpgrade' }"
           :role="compact ? 'img' : undefined"
           :aria-label="compact ? update.label : undefined"
           :aria-hidden="compact ? undefined : true"
@@ -151,5 +166,13 @@ const observed = computed(() => {
   display: block;
   width: 0.75rem;
   height: 0.75rem;
+}
+
+.scan-availability-icon--weapon {
+  color: #082e4d;
+  background: var(--color-grade-blue);
+  box-shadow:
+    0 0 0 1px #174a6b,
+    0 1px 3px #07324d40;
 }
 </style>

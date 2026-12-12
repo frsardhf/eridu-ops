@@ -369,6 +369,7 @@ function handleCardClick(event: MouseEvent) {
             v-if="showScanAvailability && isOwned && !isUpcoming"
             :availability="studentData?.scanObservation?.availability"
             :current-fourth-gear-tier="studentData?.exclusiveGearLevel?.current"
+            :current-grade="studentData?.gradeLevels?.current"
             compact
           />
 

@@ -279,6 +279,177 @@ describe('student scanner preview', () => {
   });
 });
 
+describe('student scanner weapon readiness', () => {
+  it.each([
+    { current: { star: 5 }, availability: { exclusiveWeapon: 'absent' }, grade: 5, nextRank: 1 },
+    {
+      current: { star: 5, ue: 2, ue_level: 1 },
+      availability: { exclusiveWeapon: 'equipped', limitBreakthrough: true },
+      grade: 7,
+      nextRank: 3,
+    },
+  ])(
+    'previews and persists readiness for UE$nextRank independently of weapon level',
+    async (test) => {
+      const { current, availability, grade, nextRank } = test;
+      state.forms.set(10000, { studentId: 10000, isOwned: true, gradeLevels: { current: grade } });
+      const preview = await previewStudentScan(scan([row(10000, current, { availability })]));
+      expect(preview.students[0].changes).toContainEqual({
+        field: 'weapon_upgrade',
+        before: null,
+        after: nextRank,
+      });
+      expect(preview.students[0].review?.fields).toContainEqual({
+        field: 'weapon_upgrade',
+        saved: null,
+        scanned: nextRank,
+        target: null,
+        targetAfter: null,
+      });
+      const gear = scopeStudentScanPreview(preview, ['gear']);
+      expect(gear.students[0].changes.map(({ field }) => field)).not.toContain('weapon_upgrade');
+      const result = await applyStudentScan(preview, [10000]);
+      expect(result.updatedRecords[10000].scanObservation?.availability?.weaponUpgrade).toBe(
+        nextRank,
+      );
+      expect(result.updatedRecords[10000].gradeLevels?.current).toBe(grade);
+    },
+  );
+
+  it.each([
+    ['four-star student', { star: 4 }, { exclusiveWeapon: 'absent' }],
+    ['numeric absence without an explicit badge state', { star: 5, ue: 0 }, {}],
+    ['breakthrough without an explicit equipped state', { ue: 2 }, { limitBreakthrough: true }],
+    [
+      'breakthrough with an unread rank',
+      {},
+      { exclusiveWeapon: 'equipped', limitBreakthrough: true },
+    ],
+    [
+      'breakthrough at the rank cap',
+      { ue: 4 },
+      { exclusiveWeapon: 'equipped', limitBreakthrough: true },
+    ],
+    [
+      'invalid breakthrough flag',
+      { ue: 2 },
+      { exclusiveWeapon: 'equipped', limitBreakthrough: 'true' },
+    ],
+  ])('does not infer positive readiness from %s', async (_case, current, availability) => {
+    const preview = await previewStudentScan(
+      scan([row(10000, { level: 80, ...current }, { availability })]),
+    );
+    const result = await applyStudentScan(preview, [10000]);
+    expect(result.updatedStudentIds).toEqual([10000]);
+    expect(
+      typeof result.updatedRecords[10000].scanObservation?.availability?.weaponUpgrade,
+    ).not.toBe('number');
+  });
+
+  it('retains same-rank readiness through a newer unread scan and clears it on explicit false', async () => {
+    state.forms.set(10000, {
+      studentId: 10000,
+      isOwned: true,
+      gradeLevels: { current: 7, target: 8 },
+      scanObservation: { observedAt: EARLY, availability: { observedAt: EARLY, weaponUpgrade: 3 } },
+    });
+    const unread = await previewStudentScan(
+      scan([
+        row(
+          10000,
+          { ue: 2 },
+          { availability: { exclusiveWeapon: 'equipped', unlockMystic: true } },
+        ),
+      ]),
+    );
+    await applyStudentScan(unread, [10000]);
+    expect(state.forms.get(10000)?.scanObservation?.availability).toMatchObject({
+      weaponUpgrade: 3,
+      unlockMystic: true,
+      fieldObservedAt: { weaponUpgrade: new Date(EARLY).toISOString() },
+    });
+    const unavailable = (observedAt: string) =>
+      scan([
+        row(
+          10000,
+          { ue: 2 },
+          {
+            observedAt,
+            availability: { exclusiveWeapon: 'equipped', limitBreakthrough: false },
+          },
+        ),
+      ]);
+    const stale = await previewStudentScan(unavailable(LATE));
+    expect(stale.students[0].canApply).toBe(false);
+    expect((await applyStudentScan(stale, [10000])).skippedStudentIds).toEqual([10000]);
+    expect(state.forms.get(10000)?.scanObservation?.availability?.weaponUpgrade).toBe(3);
+
+    const confirmed = await previewStudentScan(unavailable(LATER));
+    expect(confirmed.students[0].changes).toContainEqual({
+      field: 'weapon_upgrade',
+      before: 3,
+      after: false,
+    });
+    await applyStudentScan(confirmed, [10000]);
+    expect(state.forms.get(10000)?.scanObservation?.availability?.weaponUpgrade).toBe(false);
+  });
+
+  it('backfills readiness from an already imported capture without reverting manual edits', async () => {
+    const saved: FormRecord = {
+      studentId: 10000,
+      isOwned: true,
+      gradeLevels: { current: 7, target: 8 },
+      characterLevels: { current: 80, target: 90 },
+      bondDetailData: { currentBond: 24, targetBond: 30 },
+      scanObservation: { observedAt: LATE },
+    };
+    state.forms.set(10000, saved);
+    const file = scan([
+      row(
+        10000,
+        { level: 70, bond: 20, star: 5, ue: 2 },
+        { availability: { exclusiveWeapon: 'equipped', limitBreakthrough: true } },
+      ),
+    ]);
+    const backfill = await previewStudentScan(file);
+    expect(backfill.students[0].changes).toEqual([
+      { field: 'weapon_upgrade', before: null, after: 3 },
+    ]);
+    expect((await applyStudentScan(backfill, [10000])).updatedStudentIds).toEqual([10000]);
+    expect(state.forms.get(10000)).toMatchObject({
+      ...saved,
+      scanObservation: { observedAt: LATE, availability: { weaponUpgrade: 3 } },
+    });
+
+    const repeated = await previewStudentScan(file);
+    expect(repeated.students[0].canApply).toBe(false);
+    expect((await applyStudentScan(repeated, [10000])).skippedStudentIds).toEqual([10000]);
+  });
+
+  it.each([
+    { priorGrade: 5, priorReadiness: 1, current: { level: 80, star: 5 }, appliedGrade: 5 },
+    { priorGrade: 7, priorReadiness: 3, current: { star: 5, ue: 3 }, appliedGrade: 8 },
+  ])('invalidates the old UE$priorReadiness marker after equipping or ranking up', async (test) => {
+    const { priorGrade, priorReadiness, current, appliedGrade } = test;
+    state.forms.set(10000, {
+      studentId: 10000,
+      isOwned: true,
+      gradeLevels: { current: priorGrade },
+      scanObservation: {
+        observedAt: EARLY,
+        availability: { observedAt: EARLY, weaponUpgrade: priorReadiness },
+      },
+    });
+    const preview = await previewStudentScan(
+      scan([row(10000, current, { availability: { exclusiveWeapon: 'equipped' } })]),
+    );
+    await applyStudentScan(preview, [10000]);
+    const saved = state.forms.get(10000);
+    expect(saved?.gradeLevels?.current).toBe(appliedGrade);
+    expect(saved?.scanObservation?.availability?.weaponUpgrade).not.toBe(priorReadiness);
+  });
+});
+
 describe('student scanner apply', () => {
   it('imports confirmed empty gear and zero talents while retaining existing targets', async () => {
     state.forms.set(10000, {
