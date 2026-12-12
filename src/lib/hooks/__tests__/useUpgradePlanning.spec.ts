@@ -24,7 +24,10 @@ import { useGiftCalculation, getAllocatedGifts } from '../useGiftCalculation';
 
 vi.mock('../useStudentData', () => ({
   useStudentData: () => ({
-    studentData: ref({ 1: { Id: 1, Name: 'Future student' } as StudentProps }),
+    studentData: ref({
+      1: { Id: 1, Name: 'Future student' } as StudentProps,
+      2: { Id: 2, Name: 'Second student' } as StudentProps,
+    }),
   }),
 }));
 
@@ -65,6 +68,7 @@ beforeEach(() => {
     },
   };
   updateMaterialsData(1, [need(artifact, 10), need(resource(5), 100, 'credits')]);
+  updateGearsData(2, []);
   updateGearsData(1, [
     need(artifact, 5),
     need(gift, 4),
@@ -82,6 +86,36 @@ beforeEach(() => {
   }
   updateEquipmentInCache(blueprint.Id, blueprint);
   updateEquipmentInCache(1, resource(1, 'Exp', ''));
+});
+
+describe('shared gift inventory', () => {
+  it('allocates each gift once across bond plans before gear', () => {
+    updateItemInCache(gift.Id, { ...gift, QuantityOwned: 10 });
+    studentDataStore.value = {
+      1: { studentId: 1, giftFormData: { [gift.Id]: 6 } },
+      2: { studentId: 2, giftFormData: { [gift.Id]: 6 } },
+    };
+    const gifts = useGiftCalculation();
+    expect(gifts.getStudentsWithGifts('missing')).toMatchObject([
+      { student: { Id: 1 }, totalGifts: 4 },
+      { student: { Id: 2 }, totalGifts: 2 },
+    ]);
+    expect(gifts.getGiftsForStudent(2, 'missing')).toMatchObject([{ quantity: 2 }]);
+    updateItemInCache(gift.Id, { ...gift, QuantityOwned: 16 });
+    expect(gifts.getStudentsWithGifts('missing')).toEqual([]);
+  });
+
+  it('shows the same missing gear quantity in the student list and tooltip', () => {
+    updateItemInCache(gift.Id, { ...gift, QuantityOwned: 5 });
+    studentDataStore.value = { ...studentDataStore.value, 2: { studentId: 2 } };
+    updateGearsData(2, [need(gift, 4)]);
+    const gifts = useGiftCalculation();
+    expect(gifts.getStudentsWithGifts('missing')).toMatchObject([
+      { student: { Id: 2 }, totalGifts: 3 },
+    ]);
+    expect(gifts.getGiftsForStudent(1, 'missing')).toEqual([]);
+    expect(gifts.getGiftsForStudent(2, 'missing')).toMatchObject([{ quantity: 3 }]);
+  });
 });
 
 describe('unowned upgrade plans across inventory consumers', () => {

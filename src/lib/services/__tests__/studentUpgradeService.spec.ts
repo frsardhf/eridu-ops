@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FormRecord, ItemsInventoryRecord } from '@/lib/db/database';
 import { applyStudentUpgrade } from '../studentUpgradeService';
+import { getElephsForGrade } from '@/lib/utils/gearMaterialUtils';
+import { ELIGMAS_ID } from '@/types/upgrade';
 
 const mock = vi.hoisted(() => ({
   getForm: vi.fn(),
@@ -46,6 +48,44 @@ beforeEach(() => {
 });
 
 describe('applyStudentUpgrade', () => {
+  it('spends owned Elephs once and carries shop progress to the next grade', async () => {
+    const initial = {
+      ...before,
+      gradeLevels: { current: 2, target: 3 },
+      gradeInfos: { owned: 80, price: 2, purchasable: 5 },
+    };
+    mock.getForm.mockResolvedValueOnce(initial);
+    const saved = await applyStudentUpgrade(
+      initial,
+      { gradeLevels: { current: 3, target: 3 } },
+      { items: {}, equipment: {} },
+    );
+    expect(saved?.gradeInfos).toEqual({ owned: 0, price: 2, purchasable: 5 });
+    expect(getElephsForGrade(3, 4, saved?.gradeInfos?.owned)).toBe(100);
+    expect(mock.putForm).toHaveBeenCalledWith(saved);
+  });
+
+  it('writes the new shop counters and Eligma deduction together', async () => {
+    const initial = {
+      ...before,
+      gradeLevels: { current: 1, target: 2 },
+      gradeInfos: { owned: 0, price: 2, purchasable: 5 },
+    };
+    mock.getForm.mockResolvedValue(initial);
+    mock.getItems.mockResolvedValue([{ Id: ELIGMAS_ID, QuantityOwned: 100 }]);
+    const upgrade = { gradeLevels: { current: 2, target: 2 } };
+    await expect(
+      applyStudentUpgrade(initial, upgrade, { items: {}, equipment: {} }),
+    ).resolves.toBeNull();
+    expect(mock.putForm).not.toHaveBeenCalled();
+    const saved = await applyStudentUpgrade(initial, upgrade, {
+      items: { [ELIGMAS_ID]: 90 },
+      equipment: {},
+    });
+    expect(saved?.gradeInfos).toEqual({ owned: 0, price: 4, purchasable: 15 });
+    expect(mock.putItems).toHaveBeenCalledWith([{ Id: ELIGMAS_ID, QuantityOwned: 10 }]);
+  });
+
   it('writes both namespaces and student progress together, then publishes cache and history', async () => {
     const after = { ...before, ...progress };
     mock.transaction.mockImplementation(async (mode, tables, perform) => {

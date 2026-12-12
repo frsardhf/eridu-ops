@@ -5,11 +5,9 @@ import { studentDataStore } from '../stores/studentStore';
 import { StudentProps } from '../../types/student';
 import { CachedResource } from '../../types/resource';
 import { getAllGearsData } from '../stores/gearsStore';
-import { Material } from '../../types/upgrade';
 import { toNumericId } from '../utils/idCoercion';
 import { isUpgradePlanActive } from '../utils/studentPlanningUtils';
 import { getBondGiftReservations } from '@/lib/utils/bondGiftUtils';
-import type { FormRecord } from '@/lib/db/database';
 
 // Student gift usage for Student -> Gifts display
 interface StudentGiftUsage {
@@ -60,141 +58,62 @@ export function getAllocatedGifts(excludeStudentId?: number): Record<number, num
   return allocated;
 }
 
-// Reuse total bond reservations for gear shortage calculations.
-const bondAllocated = computed(() => getAllocatedGifts());
-
-function getBondGiftRows(form: FormRecord, viewMode: GiftViewMode): StudentGiftUsage['gifts'] {
-  if (form.isOwned === false) return [];
-  const gifts: StudentGiftUsage['gifts'] = [];
-  for (const [id, needed] of Object.entries(getBondGiftReservations(form))) {
-    const gift = getResourceDataByIdSync(id);
-    if (!gift) continue;
-    const quantity = viewMode === 'missing' ? needed - (gift.QuantityOwned ?? 0) : needed;
-    if (quantity > 0) gifts.push({ gift, quantity });
-  }
-  return gifts;
-}
-
 export function useGiftCalculation() {
   const { studentData } = useStudentData();
 
-  const getStudentsWithGifts = (viewMode: GiftViewMode = 'needed'): StudentGiftUsage[] => {
+  function buildStudentRows(missingOnly: boolean): StudentGiftUsage[] {
+    const rows = new Map<string, StudentGiftUsage>();
+    const remaining = new Map<number, number>();
+
+    function addGift(studentId: string, giftId: number, needed: number) {
+      const student = studentData.value[studentId];
+      const gift = getResourceDataByIdSync(giftId);
+      if (!student || !gift || needed <= 0) return;
+
+      let quantity = needed;
+      if (missingOnly) {
+        const available = remaining.get(giftId) ?? gift.QuantityOwned ?? 0;
+        const used = Math.min(available, needed);
+        remaining.set(giftId, available - used);
+        quantity -= used;
+        if (!quantity) return;
+      }
+
+      const row: StudentGiftUsage = rows.get(studentId) ?? { student, gifts: [], totalGifts: 0 };
+      row.gifts.push({ gift, quantity });
+      row.totalGifts += quantity;
+      rows.set(studentId, row);
+    }
+
+    // Reserve stock once, first for bonds, then gear, in student ID order.
+    for (const [studentId, form] of Object.entries(studentDataStore.value)) {
+      if (!form || form.isOwned === false) continue;
+      for (const [giftId, quantity] of Object.entries(getBondGiftReservations(form))) {
+        addGift(studentId, toNumericId(giftId), quantity);
+      }
+    }
+    for (const [studentId, materials] of Object.entries(getAllGearsData())) {
+      if (!isUpgradePlanActive(studentDataStore.value[toNumericId(studentId)])) continue;
+      for (const { material, materialQuantity } of materials) {
+        if (material?.Category === 'Favor' && material.Id)
+          addGift(studentId, material.Id, materialQuantity);
+      }
+    }
+    return [...rows.values()].sort((a, b) => b.totalGifts - a.totalGifts);
+  }
+
+  const needed = computed(() => buildStudentRows(false));
+  const missing = computed(() => buildStudentRows(true));
+
+  function getStudentsWithGifts(viewMode: GiftViewMode = 'needed'): StudentGiftUsage[] {
     if (viewMode === 'leftover') return [];
+    return viewMode === 'missing' ? missing.value : needed.value;
+  }
 
-    const studentsCollection = studentData.value || {};
-    const resources = getAllItemsFromCache();
-    const studentGiftsMap = new Map<string, StudentGiftUsage>();
-
-    Object.entries(studentDataStore.value).forEach(([studentId, form]) => {
-      const student = studentsCollection[studentId];
-      if (!student || !form) return;
-
-      const gifts = getBondGiftRows(form, viewMode);
-      const totalGifts = gifts.reduce((total, gift) => total + gift.quantity, 0);
-
-      if (totalGifts > 0) {
-        studentGiftsMap.set(studentId, {
-          student,
-          totalGifts,
-          gifts,
-        });
-      }
-    });
-
-    // Also include exclusive gear gift materials (Category === 'Favor') from gears store
-    // Track remaining available after bond allocations (drained across multiple gear students)
-    const giftRemainingForGear = new Map<number, number>();
-    const getGiftRemaining = (giftId: number) => {
-      if (!giftRemainingForGear.has(giftId)) {
-        const owned = resources[giftId]?.QuantityOwned ?? 0;
-        giftRemainingForGear.set(giftId, Math.max(0, owned - (bondAllocated.value[giftId] ?? 0)));
-      }
-      return giftRemainingForGear.get(giftId)!;
-    };
-
-    const allGearsData = getAllGearsData();
-    Object.entries(allGearsData).forEach(([studentId, materials]) => {
-      const student = studentsCollection[studentId];
-      if (!student) return;
-      if (!isUpgradePlanActive(studentDataStore.value[toNumericId(studentId)])) return;
-
-      (materials as Material[]).forEach((material) => {
-        const materialId = material.material?.Id;
-        const category = material.material?.Category;
-        // Only process gift materials (Category === 'Favor')
-        if (!materialId || category !== 'Favor') return;
-
-        const gift = getResourceDataByIdSync(materialId);
-        if (!gift) return;
-
-        const quantity = material.materialQuantity;
-        if (quantity <= 0) return;
-
-        let displayQuantity = quantity;
-        if (viewMode === 'missing') {
-          const remaining = getGiftRemaining(materialId);
-          if (remaining >= quantity) {
-            giftRemainingForGear.set(materialId, remaining - quantity); // drain without marking missing
-            return;
-          }
-          displayQuantity = quantity - remaining;
-          giftRemainingForGear.set(materialId, 0);
-        }
-
-        if (studentGiftsMap.has(studentId)) {
-          const existing = studentGiftsMap.get(studentId)!;
-          existing.gifts.push({ gift, quantity: displayQuantity });
-          existing.totalGifts += displayQuantity;
-        } else {
-          studentGiftsMap.set(studentId, {
-            student,
-            totalGifts: displayQuantity,
-            gifts: [{ gift, quantity: displayQuantity }],
-          });
-        }
-      });
-    });
-
-    return Array.from(studentGiftsMap.values()).sort((a, b) => b.totalGifts - a.totalGifts);
-  };
-
-  const getGiftsForStudent = (studentId: number, viewMode: GiftViewMode = 'needed') => {
-    if (viewMode === 'leftover') return [];
-
-    const form = studentDataStore.value[studentId];
-    if (!form || !isUpgradePlanActive(form)) return [];
-
-    const resources = getAllItemsFromCache();
-    const gifts = getBondGiftRows(form, viewMode);
-
-    const allGearsData = getAllGearsData();
-    const studentGearMaterials = allGearsData[studentId] || [];
-    (studentGearMaterials as Material[]).forEach((material) => {
-      const materialId = material.material?.Id;
-      const category = material.material?.Category;
-      // Only process gift materials (Category === 'Favor')
-      if (!materialId || category !== 'Favor') return;
-
-      const gift = getResourceDataByIdSync(materialId);
-      if (!gift) return;
-
-      const quantity = material.materialQuantity;
-      if (quantity <= 0) return;
-
-      const owned = resources[materialId]?.QuantityOwned ?? 0;
-
-      if (viewMode === 'missing') {
-        const remaining = Math.max(0, owned - (bondAllocated.value[materialId] ?? 0));
-        if (remaining < quantity) {
-          gifts.push({ gift, quantity: quantity - remaining });
-        }
-      } else {
-        gifts.push({ gift, quantity });
-      }
-    });
-
-    return gifts.sort((a, b) => b.quantity - a.quantity);
-  };
+  function getGiftsForStudent(studentId: number, viewMode: GiftViewMode = 'needed') {
+    const row = getStudentsWithGifts(viewMode).find(({ student }) => student.Id === studentId);
+    return row ? [...row.gifts].sort((a, b) => b.quantity - a.quantity) : [];
+  }
 
   // Get leftover gifts (owned - needed) aggregated by gift ID
   const getGiftLeftovers = () => {

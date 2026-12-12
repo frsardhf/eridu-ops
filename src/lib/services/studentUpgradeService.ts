@@ -1,7 +1,9 @@
 import type { Table } from 'dexie';
 import type { UpgradeConsumptionPlan } from '@/composables/useApplyUpgrade';
+import { ELIGMAS_ID } from '@/types/upgrade';
 import { db, type FormRecord, type ItemsInventoryRecord } from '../db/database';
 import { publishInventoryQuantities } from '../stores/resourceCacheStore';
+import { calculateGradeUpgrade } from '../utils/gearMaterialUtils';
 import { isSameValue, recordPlanHistoryEvent } from './planHistoryService';
 
 export type UpgradeProgressPatch = Pick<
@@ -53,6 +55,17 @@ export async function applyStudentUpgrade(
       if (!items || !equipment) return null;
 
       const after = { ...before, ...progress };
+      const currentGrade = before.gradeLevels?.current ?? 1;
+      const appliedGrade = progress.gradeLevels?.current;
+      if (appliedGrade !== undefined && appliedGrade > currentGrade) {
+        const { eligmas, gradeInfos } = calculateGradeUpgrade(
+          currentGrade,
+          appliedGrade,
+          before.gradeInfos ?? {},
+        );
+        if (eligmas !== (deductions.items[ELIGMAS_ID] ?? 0)) return null;
+        after.gradeInfos = gradeInfos;
+      }
       await db.forms.put(after);
       if (items.length) await db.items_inventory.bulkPut(items);
       if (equipment.length) await db.equipment_inventory.bulkPut(equipment);

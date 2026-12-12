@@ -5,7 +5,10 @@ import type { StudentProps } from '@/types/student';
 import {
   calculateEquipmentCredits,
   calculateEquipmentMaterials,
+  calculateGradeMaterials,
+  calculateGradeUpgrade,
   computeEquipmentSlotXpCost,
+  getElephsForGrade,
   getMaxTierForTypeSync,
 } from '../gearMaterialUtils';
 import { allocateEquipmentBlueprints } from '../equipmentBlueprintUtils';
@@ -39,6 +42,37 @@ vi.mock('@/lib/stores/resourceCacheStore', () => ({
 }));
 
 const student = { Id: 10001, Equipment: ['Hat'] } as StudentProps;
+
+describe('grade upgrade costs', () => {
+  it('uses owned Elephs at one star and keeps any surplus', () => {
+    expect(getElephsForGrade(1, 2, 12)).toBe(18);
+    expect(calculateGradeMaterials({ current: 1, target: 2 }, { owned: 30 })).toEqual([]);
+    expect(calculateGradeUpgrade(1, 2, { owned: 39 })).toEqual({
+      eligmas: 0,
+      gradeInfos: { owned: 9, price: 1, purchasable: 20 },
+    });
+  });
+
+  it('uses the remaining quantity only for the current price bracket', () => {
+    const info = { owned: 0, price: 2, purchasable: 5 };
+    expect(calculateGradeMaterials({ current: 1, target: 2 }, info)[0].materialQuantity).toBe(90);
+    expect(calculateGradeUpgrade(1, 2, info).gradeInfos).toEqual({
+      owned: 0,
+      price: 4,
+      purchasable: 15,
+    });
+    expect(info).toEqual({ owned: 0, price: 2, purchasable: 5 });
+  });
+
+  it('advances at an exact price boundary and keeps the last price unlimited', () => {
+    const purchase = calculateGradeUpgrade(2, 3, {});
+    expect(purchase).toEqual({
+      eligmas: 200,
+      gradeInfos: { owned: 0, price: 5, purchasable: 20 },
+    });
+    expect(calculateGradeUpgrade(3, 4, purchase.gradeInfos).eligmas).toBe(500);
+  });
+});
 
 describe('first equip costs', () => {
   it.each([

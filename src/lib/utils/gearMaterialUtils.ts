@@ -9,7 +9,12 @@ import {
 import { EquipmentLevels, GradeInfos, GradeLevels } from '../../types/gear';
 import { CREDITS_ID, ELIGMAS_ID, Material } from '../../types/upgrade';
 import { consolidateAndSortMaterials } from '../utils/materialUtils';
-import { EXCLUSIVE_GEAR_T2_CREDIT_COST } from '../constants/gameConstants';
+import {
+  EXCLUSIVE_GEAR_T2_CREDIT_COST,
+  MAX_ELEPH_PRICE,
+  MAX_ELEPH_PURCHASABLE,
+  MIN_ELEPH_PRICE,
+} from '../constants/gameConstants';
 import type { ExclusiveGearLevel } from '../../types/gear';
 import { CachedResource } from '../../types/resource';
 
@@ -37,34 +42,33 @@ function getCreditsForGrade(current: number, target: number) {
   return Math.max(0, creditsNeeded);
 }
 
-export function getElephsForGrade(current: number, target: number, owned: number) {
+export function getElephsForGrade(current: number, target: number, owned = 0) {
   const gradeElephsTable = dataTable.grade_elephs;
-
-  if (current === 1) {
-    return gradeElephsTable[target - 2] ?? 0;
-  }
-
   const elephsNeeded = (gradeElephsTable[target - 2] ?? 0) - (gradeElephsTable[current - 2] ?? 0);
   return Math.max(0, elephsNeeded - owned);
 }
 
-function getEligmasForGrade(needed: number, price: number = 1, purchasable: number = 20) {
-  let totalEligma = 0;
-  let remainingElephs = needed;
-  while (price <= 5) {
-    remainingElephs -= purchasable;
-    totalEligma += price * purchasable;
-    if (remainingElephs <= 0) {
-      if (remainingElephs < 0) {
-        totalEligma += remainingElephs * price;
-      }
-      break;
+/** Use owned Elephs first, then buy only the shortfall at the current shop prices. */
+export function calculateGradeUpgrade(current: number, target: number, info: GradeInfos) {
+  const needed = getElephsForGrade(current, target);
+  const owned = info.owned ?? 0;
+  let price = Math.max(MIN_ELEPH_PRICE, info.price ?? MIN_ELEPH_PRICE);
+  let purchasable = info.purchasable ?? MAX_ELEPH_PURCHASABLE;
+  let remaining = Math.max(0, needed - owned);
+  let eligmas = 0;
+  while (remaining > 0 && price < MAX_ELEPH_PRICE) {
+    const bought = Math.min(remaining, purchasable);
+    eligmas += bought * price;
+    remaining -= bought;
+    purchasable -= bought;
+    if (purchasable === 0) {
+      price++;
+      purchasable = MAX_ELEPH_PURCHASABLE;
     }
-    price++;
   }
-  if (remainingElephs > 0) totalEligma += 5 * remainingElephs;
-
-  return totalEligma || 0;
+  // The final price has no purchase limit.
+  eligmas += remaining * MAX_ELEPH_PRICE;
+  return { eligmas, gradeInfos: { owned: Math.max(0, owned - needed), price, purchasable } };
 }
 
 export function calculateEquipmentMaterials(
@@ -196,19 +200,15 @@ export function calculateGradeMaterials(
 
   const current = gradeLevels.current ?? 1;
   const target = gradeLevels.target ?? 1;
-  const owned = gradeInfos.owned ?? 0;
-  const price = gradeInfos.price ?? 1;
-  const purchasable = gradeInfos.purchasable ?? 20;
 
   if (current >= target) return materialsNeeded;
 
-  const elephsNeeded = getElephsForGrade(current, target, owned);
-  const eligmasQuantity = getEligmasForGrade(elephsNeeded, price, purchasable);
+  const { eligmas } = calculateGradeUpgrade(current, target, gradeInfos);
 
-  if (eligmasData && eligmasQuantity > 0) {
+  if (eligmasData && eligmas > 0) {
     materialsNeeded.push({
       material: eligmasData,
-      materialQuantity: eligmasQuantity,
+      materialQuantity: eligmas,
       type: 'materials',
     });
   }
