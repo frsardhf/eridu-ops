@@ -512,10 +512,9 @@ const _htr = new THREE.Quaternion();
 
 /**
  * Find + detach the halo under `root` and return a follower (or null if no head/halo node).
- * `scene` is the identity root the halo is reparented onto so the spring can drive its world
- * transform.
+ * Omit `scene` to attach the follower alongside its model once the entire interaction is ready.
  */
-export function makeHaloFollower(root: THREE.Object3D, scene: THREE.Scene): HaloFollower | null {
+export function makeHaloFollower(root: THREE.Object3D, scene?: THREE.Scene): HaloFollower | null {
   let head: THREE.Object3D | null = null;
   let halo: THREE.Object3D | null = null;
   // GLTFLoader sanitizes 'Bip001 Head' -> 'Bip001_Head'; normalize before matching.
@@ -552,7 +551,7 @@ export function makeHaloFollower(root: THREE.Object3D, scene: THREE.Scene): Halo
   followerRoot.name = `${haloObj.name || 'Halo'}_FxFollowerRoot`;
   followerRoot.position.copy(targetPos);
   followerRoot.quaternion.copy(targetQuat);
-  scene.add(followerRoot);
+  scene?.add(followerRoot);
   followerRoot.updateWorldMatrix(true, false);
   followerRoot.attach(haloObj);
 

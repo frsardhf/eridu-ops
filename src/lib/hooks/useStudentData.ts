@@ -129,7 +129,7 @@ async function loadCatalog(selection: CatalogSelection, mode: 'refresh' | 'langu
 
     await publishCatalog(async () => {
       if (!isCurrent()) return;
-      const saved = await saveCatalogData(data, isCurrent);
+      const saved = await saveCatalogData(data, language, isCurrent);
       if (!isCurrent()) return;
       if (!saved) throw new Error('Failed to persist localized catalog.');
       await processAndPopulateData(data.students, data.items, isCurrent, localization ?? undefined);
@@ -227,7 +227,7 @@ async function initializeData() {
     if (!selection.isCurrent()) return;
     if (Object.keys(studentData.value).length === 0) {
       await loadCatalog(selection, 'refresh');
-    } else if (await needsRefresh(7)) {
+    } else if (await needsRefresh(selection.language)) {
       void loadCatalog(selection, 'refresh');
     }
   } catch (error) {

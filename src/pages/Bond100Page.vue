@@ -41,7 +41,7 @@ const { track } = useAnalytics();
 
 const summary = ref<Bond100SummaryResponse | null>(null);
 const isSummaryLoading = ref(false);
-const summaryError = ref('');
+const summaryError = ref(false);
 
 const searchQuery = ref('');
 const selectedServer = ref<Bond100ServerFilter>('all');
@@ -76,14 +76,21 @@ watch(view, (v) => {
 
 const playersResponse = ref<Bond100PlayersResponse | null>(null);
 const isPlayersLoading = ref(false);
+const playersError = ref(false);
+const viewError = computed(() =>
+  view.value === 'players' ? playersError.value : summaryError.value,
+);
 
 // Lazy: fetched on the first switch to the Players view (or on mount when the
 // persisted view is already 'players'), then cached for the session.
 async function loadPlayers() {
   if (playersResponse.value || isPlayersLoading.value) return;
   isPlayersLoading.value = true;
+  playersError.value = false;
   try {
     playersResponse.value = await getBond100Players();
+  } catch {
+    playersError.value = true;
   } finally {
     isPlayersLoading.value = false;
   }
@@ -231,16 +238,12 @@ function getVisibleCount(item: Bond100StudentSummary | null): number {
 
 async function loadSummary() {
   isSummaryLoading.value = true;
-  summaryError.value = '';
+  summaryError.value = false;
 
   try {
     summary.value = await getBond100Summary();
-  } catch (error) {
-    summaryError.value = error instanceof Error ? error.message : $t('bond100.summaryUnavailable');
-    summary.value = {
-      total: 0,
-      students: [],
-    };
+  } catch {
+    summaryError.value = true;
   } finally {
     isSummaryLoading.value = false;
   }
@@ -261,11 +264,8 @@ async function openEntries(student: StudentProps) {
   try {
     const res = await getBond100StudentEntries(student.Id);
     if (token === entriesToken) selectedEntries.value = res;
-  } catch (error) {
-    if (token === entriesToken) {
-      entriesError.value =
-        error instanceof Error ? error.message : $t('bond100.entriesUnavailable');
-    }
+  } catch {
+    if (token === entriesToken) entriesError.value = $t('bond100.entriesUnavailable');
   } finally {
     if (token === entriesToken) isEntriesLoading.value = false;
   }
@@ -459,7 +459,7 @@ onMounted(loadSummary);
           v-if="isOwner && view === 'wall'"
           type="button"
           class="bond100-export-btn"
-          :disabled="exporting"
+          :disabled="exporting || !summary"
           :aria-busy="exporting"
           :title="$t('bond100.exportHint')"
           @click="exportWall"
@@ -485,7 +485,7 @@ onMounted(loadSummary);
         </button>
       </div>
 
-      <div v-if="view === 'wall'" class="bond100-metrics">
+      <div v-if="view === 'wall' && summary" class="bond100-metrics">
         <span
           ><strong>{{ totals.total }}</strong> {{ $t('bond100.atBond100') }}</span
         >
@@ -494,8 +494,8 @@ onMounted(loadSummary);
           ><strong>{{ totals.studentsRepresented }}</strong>
           {{ $t('bond100.studentsRepresented').toLowerCase() }}</span
         >
-        <span v-if="summary?.isMock || summaryError" class="bond100-note">
-          {{ summaryError || $t('bond100.demoDataNote') }}
+        <span v-if="summary.isMock" class="bond100-note">
+          {{ $t('bond100.demoDataNote') }}
         </span>
 
         <div class="bond100-intro">
@@ -558,8 +558,21 @@ onMounted(loadSummary);
         </div>
       </div>
 
+      <span v-if="view === 'players' && playersResponse?.isMock" class="bond100-note">
+        {{ $t('bond100.demoDataNote') }}
+      </span>
+      <div v-if="viewError" class="bond100-metrics" role="alert">
+        {{ $t('bond100.summaryUnavailable') }}
+        <button
+          type="button"
+          class="bond100-export-btn"
+          @click="view === 'players' ? loadPlayers() : loadSummary()"
+        >
+          {{ $t('retry') }}
+        </button>
+      </div>
       <Bond100Wall
-        v-if="view === 'wall'"
+        v-else-if="view === 'wall'"
         :cards="visibleCards"
         :loading="isSummaryLoading || !isReady"
         @select-student="openEntries"
@@ -604,6 +617,7 @@ onMounted(loadSummary);
       :server-filter="selectedServer"
       :loading="isEntriesLoading"
       :error="entriesError"
+      @retry="openEntries(selectedStudent)"
       @close="closeEntries"
     />
 

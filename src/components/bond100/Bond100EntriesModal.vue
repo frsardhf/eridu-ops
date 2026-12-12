@@ -28,6 +28,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
+  retry: [];
 }>();
 
 // Hero portrait + background, matching StudentModal's header: a transparent
@@ -278,6 +279,9 @@ useDocumentListener('keydown', onKeydown);
         <div ref="bodyEl" class="bond100-content-body">
           <!-- --- List --- -->
           <template v-if="mode === 'list'">
+            <div v-if="entriesResponse?.isMock" class="bond100-modal-state">
+              {{ $t('bond100.demoDataNote') }}
+            </div>
             <div
               v-if="loading"
               class="bond100-modal-state"
@@ -286,8 +290,11 @@ useDocumentListener('keydown', onKeydown);
             >
               <span class="bond100-spinner" aria-hidden="true"></span>
             </div>
-            <div v-else-if="error" class="bond100-modal-state error">
+            <div v-else-if="error" class="bond100-modal-state error" role="alert">
               {{ error }}
+              <button class="bond100-footer-btn" type="button" @click="emit('retry')">
+                {{ $t('retry') }}
+              </button>
             </div>
             <div
               v-else-if="filteredEntries.length"

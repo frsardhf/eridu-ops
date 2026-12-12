@@ -104,7 +104,7 @@ describe('catalog publication', () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect(catalog.fetch).toHaveBeenCalledWith('jp');
-    expect(catalog.save).toHaveBeenCalledExactlyOnceWith(japanese, expect.any(Function));
+    expect(catalog.save).toHaveBeenCalledExactlyOnceWith(japanese, 'jp', expect.any(Function));
     expect(view.studentData.value[1]?.Name).toBe('Japanese');
   });
 
@@ -115,27 +115,29 @@ describe('catalog publication', () => {
     catalog.fetch.mockImplementation((lang) =>
       lang === 'en' ? english.promise : Promise.resolve(japanese),
     );
-    const oldWrite = vi.fn(async (_data: FetchedData, isCurrent: () => boolean) => {
-      await writing.promise;
-      return isCurrent();
-    });
+    const oldWrite = vi.fn(
+      async (_data: FetchedData, _language: string, isCurrent: () => boolean) => {
+        await writing.promise;
+        return isCurrent();
+      },
+    );
     catalog.save.mockImplementationOnce(oldWrite);
     const { setLanguage, view } = await start();
 
     const stale = payload('Stale English');
     english.resolve(stale);
     await vi.advanceTimersByTimeAsync(0);
-    expect(oldWrite).toHaveBeenCalledExactlyOnceWith(stale, expect.any(Function));
+    expect(oldWrite).toHaveBeenCalledExactlyOnceWith(stale, 'en', expect.any(Function));
 
     setLanguage('jp');
     await vi.advanceTimersByTimeAsync(200);
     expect(catalog.fetch).toHaveBeenCalledWith('jp');
     expect(view.studentData.value[1]?.Name).toBe('Cached');
-    expect(oldWrite.mock.calls[0][1]()).toBe(false);
+    expect(oldWrite.mock.calls[0][2]()).toBe(false);
 
     writing.resolve();
     await vi.advanceTimersByTimeAsync(0);
-    expect(catalog.save).toHaveBeenLastCalledWith(japanese, expect.any(Function));
+    expect(catalog.save).toHaveBeenLastCalledWith(japanese, 'jp', expect.any(Function));
     expect(view.studentData.value[1]?.Name).toBe('Japanese');
     expect(catalog.publishResources).toHaveBeenCalledTimes(2);
   });

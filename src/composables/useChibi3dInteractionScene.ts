@@ -181,7 +181,10 @@ export function useChibi3dInteractionScene(
     } | null>((resolve) =>
       loader.load(
         url,
-        (g) => resolve(g),
+        (g) => {
+          if (disposed) disposeSubtree(g.scene);
+          resolve(disposed ? null : g);
+        },
         undefined,
         () => resolve(null),
       ),
@@ -286,7 +289,6 @@ export function useChibi3dInteractionScene(
 
     const root = gltf.scene;
     root.rotation.y = Math.PI; // face the camera (furniture autoflip; victory re-faces per frame)
-    scene.add(root);
 
     let pelvis: THREE.Object3D | null = null;
     root.traverse((o) => {
@@ -316,7 +318,7 @@ export function useChibi3dInteractionScene(
       gltf.parser?.json?.nodes ?? [],
       charConfig,
     );
-    const halo = makeHaloFollower(root, scene);
+    const halo = makeHaloFollower(root);
     setHaloOverride(halo, charConfig?.halo ?? null);
 
     const mixer = new THREE.AnimationMixer(root);
@@ -361,7 +363,6 @@ export function useChibi3dInteractionScene(
     applyToonMaterials(root, grad, config?.hide);
     if (config?.seatSky) seatFurnitureSky(root);
     root.rotation.y = ((config?.ry ?? 0) * Math.PI) / 180;
-    scene.add(root);
     const mixer = gltf.animations.length ? new THREE.AnimationMixer(root) : null;
     const clipsByBase = new Map<string, THREE.AnimationClip>();
     for (const clip of gltf.animations) clipsByBase.set(bareClipName(clip.name), clip);
@@ -446,22 +447,26 @@ export function useChibi3dInteractionScene(
     playback.time = 0;
     playback.duration = 0;
     playback.paused = false;
-    for (const ch of chars) {
-      if (scene) scene.remove(ch.root);
+    disposeModels(chars, furniture);
+    chars = [];
+    furniture = null;
+  }
+
+  function disposeModels(models: LoadedChar[], prop: LoadedFurniture | null): void {
+    for (const ch of models) {
+      ch.root.removeFromParent();
       disposeSubtree(ch.root);
-      if (ch.halo && scene) scene.remove(ch.halo.halo);
+      ch.halo?.halo.removeFromParent();
       if (ch.halo) disposeSubtree(ch.halo.halo);
       ch.mixer.stopAllAction();
       ch.haloMixer?.stopAllAction();
       ch.atlas?.dispose();
       ch.mask?.dispose();
     }
-    chars = [];
-    if (furniture) {
-      if (scene) scene.remove(furniture.root);
-      disposeSubtree(furniture.root);
-      furniture.mixer?.stopAllAction();
-      furniture = null;
+    if (prop) {
+      prop.root.removeFromParent();
+      disposeSubtree(prop.root);
+      prop.mixer?.stopAllAction();
     }
   }
 
@@ -476,37 +481,41 @@ export function useChibi3dInteractionScene(
     // dropdown during the async load (e.g. furniture variants flashing after switching to victory).
     clipOptions.value = [];
     clearScene();
-    if (def.type === 'furniture') await loadFurnitureScene(def, token);
-    else await loadVictoryScene(def, token);
-  }
-
-  async function loadFurnitureScene(def: SceneDef, token: number): Promise<void> {
-    sceneType = 'furniture';
-    const label = def.furnitureLabel!;
-    furniture = await loadFurniture(label);
-    const loaded = await Promise.all(def.cids.map(loadChar));
-    if (disposed || token !== loadToken) return;
-    if (!furniture) {
+    // Keep every model (including detached halos) off the live scene until this load wins.
+    const [loaded, prop] = await Promise.all([
+      Promise.all(def.cids.map(loadChar)),
+      def.type === 'furniture' ? loadFurniture(def.furnitureLabel!) : null,
+    ]);
+    const models = loaded.filter((c): c is LoadedChar => c !== null);
+    if (disposed || token !== loadToken || !scene) {
+      disposeModels(models, prop);
+      return;
+    }
+    if (def.type === 'furniture' ? !prop : models.length < 2) {
+      disposeModels(models, prop);
       error.value = true;
       return;
     }
-    chars = loaded.filter((c): c is LoadedChar => c !== null);
-    clipOptions.value = buildFurnitureClipOptions(label);
-    const first = defaultFurnitureClip(label, clipOptions.value);
-    if (first) playScene(first);
+    sceneType = def.type;
+    chars = models;
+    furniture = prop;
+    for (const ch of chars) {
+      scene.add(ch.root);
+      if (ch.halo) scene.add(ch.halo.halo);
+    }
+    if (furniture) {
+      scene.add(furniture.root);
+      clipOptions.value = buildFurnitureClipOptions(furniture.label);
+      const first = defaultFurnitureClip(furniture.label, clipOptions.value);
+      if (first) playScene(first);
+    } else {
+      setupVictoryScene(def);
+    }
     reframe();
     ready.value = true;
   }
 
-  async function loadVictoryScene(def: SceneDef, token: number): Promise<void> {
-    sceneType = 'victory';
-    const loaded = await Promise.all(def.cids.map(loadChar));
-    if (disposed || token !== loadToken) return;
-    chars = loaded.filter((c): c is LoadedChar => c !== null);
-    if (chars.length < 2) {
-      error.value = true;
-      return;
-    }
+  function setupVictoryScene(def: SceneDef): void {
     const cfg = def.victoryKey ? victoryCfgAll[def.victoryKey] : undefined;
     victoryAutoflip = cfg?.autoflip ?? true;
     victoryMirrorMotionX = cfg?.mirrorMotionX ?? false;
@@ -527,8 +536,6 @@ export function useChibi3dInteractionScene(
     const first =
       clipOptions.value.find((o) => /end/i.test(o.value))?.value ?? clipOptions.value[0]?.value;
     if (first) playScene(first);
-    reframe();
-    ready.value = true;
   }
 
   /** Furniture clip variants (non-idle), expanding `solo` variants into one entry per character. */

@@ -49,7 +49,11 @@ function formatNumber(value: number): string {
 
 function formatDay(value: string): string {
   const date = new Date(`${value}T00:00:00Z`);
-  return new Intl.DateTimeFormat(localeCode(), { month: 'short', day: 'numeric' }).format(date);
+  return new Intl.DateTimeFormat(localeCode(), {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
 }
 
 function formatTimestamp(value?: string): string {
@@ -77,19 +81,25 @@ function detailLabel(row: ActivityEventRow): string {
   return parts.join(' · ') || $t('activity.notAvailable');
 }
 
+let reportRequest = 0;
 async function loadReport(): Promise<void> {
+  const request = ++reportRequest;
   loading.value = true;
   error.value = '';
   try {
-    report.value = await getActivityReport(range.value);
+    const result = await getActivityReport(range.value);
+    if (request === reportRequest) report.value = result;
   } catch {
-    error.value = $t('activity.unavailable');
+    if (request === reportRequest) error.value = $t('activity.unavailable');
   } finally {
-    loading.value = false;
+    if (request === reportRequest) loading.value = false;
   }
 }
 
-watch(range, loadReport);
+watch(range, () => {
+  report.value = null;
+  void loadReport();
+});
 onMounted(loadReport);
 </script>
 

@@ -113,7 +113,8 @@ export async function getBond100Summary(): Promise<Bond100SummaryResponse> {
   try {
     const raw = await fetchJson<Bond100SummaryResponse>('/bond100/summary');
     return normalizeSummary(raw);
-  } catch {
+  } catch (error) {
+    if (!import.meta.env.DEV) throw error;
     return normalizeSummary(MOCK_SUMMARY);
   }
 }
@@ -127,7 +128,8 @@ export async function getBond100StudentEntries(
       `/bond100/students/${primaryId}/entries`,
     );
     return { ...raw, studentId: primaryId, entries: raw.entries ?? [] };
-  } catch {
+  } catch (error) {
+    if (!import.meta.env.DEV) throw error;
     return (
       MOCK_ENTRIES[primaryId] ?? {
         studentId: primaryId,
@@ -142,7 +144,8 @@ export async function getBond100Players(): Promise<Bond100PlayersResponse> {
   try {
     const raw = await fetchJson<Bond100PlayersResponse>('/bond100/players');
     return normalizePlayers(raw);
-  } catch {
+  } catch (error) {
+    if (!import.meta.env.DEV) throw error;
     return normalizePlayers(MOCK_PLAYERS);
   }
 }

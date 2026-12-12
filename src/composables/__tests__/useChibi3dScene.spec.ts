@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import * as THREE from 'three';
 import { useChibi3dScene } from '../useChibi3dScene';
+import { useChibi3dInteractionScene } from '../useChibi3dInteractionScene';
 import { driveMouth, driveRenderers } from '../chibi3dCore';
 
 const rendererSpies = vi.hoisted(() => ({
   pixelRatio: vi.fn(),
   render: vi.fn<(scene: THREE.Scene, camera: THREE.PerspectiveCamera) => void>(),
+  furniture: vi.fn<(url: string, done: (value: unknown) => void) => void>(),
 }));
 
 vi.mock('three', async (original) => ({
@@ -27,7 +29,8 @@ vi.mock('../chibi3dCore', async (original) => {
   return {
     ...real,
     createGltfLoader: () => ({
-      load: (_url: string, done: (value: unknown) => void) =>
+      load: (url: string, done: (value: unknown) => void) => {
+        if (url.includes('/furniture/')) return rendererSpies.furniture(url, done);
         done({
           scene: new three.Group(),
           animations: ['Cafe_Idle', 'Formation_Pickup'].map(
@@ -36,7 +39,8 @@ vi.mock('../chibi3dCore', async (original) => {
                 new three.NumberKeyframeTrack('.position[x]', [0, 2], [0, 1]),
               ]),
           ),
-        }),
+        });
+      },
     }),
     applyManifestMaterials: () => [],
     createRendererTimeline: () => null,
@@ -105,6 +109,45 @@ afterEach(() => {
   app.unmount();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('discards a delayed interaction without attaching its models to the current scene', async () => {
+  app.unmount();
+  vi.stubGlobal('fetch', async () => ({
+    ok: true,
+    json: async () => ({
+      dev: 'Hihumi',
+      model: 'hihumi.glb',
+      materials: {},
+      mouth: { beachswing: [], opencar: [] },
+    }),
+  }));
+  let interaction!: ReturnType<typeof useChibi3dInteractionScene>;
+  app = createApp({
+    setup() {
+      const canvas = ref<HTMLCanvasElement | null>(null);
+      interaction = useChibi3dInteractionScene(canvas, { charIds: ['hihumi_original'] });
+      return () => h('canvas', { ref: canvas });
+    },
+  });
+  app.mount(document.createElement('div'));
+  await vi.waitFor(() => expect(interaction.sceneOptions.value).toHaveLength(2));
+  const pending = interaction.loadScene('beachswing');
+  const current = interaction.loadScene('opencar');
+  const car = new THREE.Group();
+  rendererSpies.furniture.mock.calls[1][1]({ scene: car, animations: [] });
+  await current;
+  const activeScene = car.parent!;
+  expect(activeScene).toBeInstanceOf(THREE.Scene);
+  expect(activeScene.children.filter((child) => child.type === 'Group')).toHaveLength(2);
+  const swing = new THREE.Mesh();
+  const dispose = vi.spyOn(swing.geometry, 'dispose');
+  rendererSpies.furniture.mock.calls[0][1]({ scene: swing, animations: [] });
+  await pending;
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(swing.parent).toBeNull();
+  expect(car.parent).toBe(activeScene);
+  expect(activeScene.children.filter((child) => child.type === 'Group')).toHaveLength(2);
 });
 
 describe('chibi animation transport', () => {

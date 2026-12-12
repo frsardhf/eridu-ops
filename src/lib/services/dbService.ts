@@ -90,19 +90,14 @@ async function getDataSource(): Promise<'api' | 'migration' | undefined> {
   return await getMetadata<'api' | 'migration'>('dataSource');
 }
 
-/** Whether cached data needs a refresh (older than maxAgeDays, default 7). */
-export async function needsRefresh(maxAgeDays: number = 7): Promise<boolean> {
-  const [lastFetched, dataSource] = await Promise.all([getLastFetched(), getDataSource()]);
-
-  // Always refresh if data came from migration
-  if (dataSource === 'migration') {
-    return true;
-  }
-
-  // Check age-based expiration
-  if (!lastFetched) {
-    return true;
-  }
+/** The shared catalog may have been fetched in a different language on a previous visit. */
+export async function needsRefresh(language: string, maxAgeDays = 7): Promise<boolean> {
+  const [lastFetched, dataSource, catalogLanguage] = await Promise.all([
+    getLastFetched(),
+    getDataSource(),
+    getMetadata<string>('catalogLanguage'),
+  ]);
+  if (!lastFetched || dataSource === 'migration' || catalogLanguage !== language) return true;
 
   const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
   return Date.now() - lastFetched > maxAgeMs;
@@ -115,6 +110,7 @@ export async function needsRefresh(maxAgeDays: number = 7): Promise<boolean> {
  */
 export async function saveCatalogData(
   data: FetchedData,
+  language: string,
   isCurrent: () => boolean,
 ): Promise<boolean> {
   const superseded = new Error('Catalog request superseded.');
@@ -135,6 +131,7 @@ export async function saveCatalogData(
               db.equipment.bulkPut(Object.values(data.equipment)),
               db.metadata.bulkPut([
                 { key: 'lastFetched', value: Date.now() },
+                { key: 'catalogLanguage', value: language },
                 { key: 'dataSource', value: 'api' },
               ]),
             ]);

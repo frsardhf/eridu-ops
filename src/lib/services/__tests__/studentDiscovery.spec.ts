@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FormRecord, StudentRecord } from '@/lib/db/database';
-import { saveFormData, saveStudents } from '../dbService';
+import { needsRefresh, saveCatalogData, saveFormData, saveStudents } from '../dbService';
 import { initializeStudentFormData } from '../studentFormService';
 
 const storage = vi.hoisted(() => ({
   students: new Map<number, StudentRecord>(),
+  metadata: new Map<string, unknown>(),
   forms: new Map<number, FormRecord>(),
   transaction: vi.fn(
     async (_mode: string, _table: unknown, formsOrWrite: unknown, write?: () => Promise<unknown>) =>
@@ -15,7 +16,15 @@ const storage = vi.hoisted(() => ({
 vi.mock('@/lib/db/database', () => ({
   db: {
     transaction: storage.transaction,
+    metadata: {
+      get: async (key: string) => ({ value: storage.metadata.get(key) }),
+      bulkPut: async (rows: { key: string; value: unknown }[]) =>
+        rows.forEach(({ key, value }) => storage.metadata.set(key, value)),
+    },
+    items: { clear: vi.fn(), bulkPut: vi.fn() },
+    equipment: { clear: vi.fn(), bulkPut: vi.fn() },
     students: {
+      clear: () => storage.students.clear(),
       toCollection: () => ({ primaryKeys: async () => [...storage.students.keys()] }),
       bulkPut: async (rows: StudentRecord[]) =>
         rows.forEach((row) => storage.students.set(row.Id, row)),
@@ -36,8 +45,18 @@ function student(id: number): StudentRecord {
 
 beforeEach(() => {
   storage.students.clear();
+  storage.metadata.clear();
   storage.forms.clear();
   storage.transaction.mockClear();
+});
+
+it('refreshes a warm catalog when the requested language changes or is unknown', async () => {
+  const catalog = { students: { 1: student(1) }, items: {}, equipment: {} };
+  expect(await saveCatalogData(catalog, 'en', () => true)).toBe(true);
+  expect(await needsRefresh('en')).toBe(false);
+  expect(await needsRefresh('jp')).toBe(true);
+  storage.metadata.delete('catalogLanguage');
+  expect(await needsRefresh('en')).toBe(true);
 });
 
 describe('new-student ownership discovery', () => {
