@@ -3,17 +3,9 @@
 // (Moved from utils/studentStorage.)
 
 import { EquipmentLevels, EquipmentType } from '../../types/gear';
-import {
-  getAllItemsInventories,
-  getAllEquipmentInventories,
-  getAllFormData,
-  getAllStudentsAsRecord,
-} from './dbService';
-import type { ItemsInventoryRecord, FormRecord } from '../db/database';
+import { arrayToRecord, db, type ItemsInventoryRecord, type FormRecord } from '../db/database';
 import { getSettings, saveSettings, type AppSettings } from '../utils/settingsStorage';
-import { db } from '../db/database';
 import { decodeSavedStudentForms } from '../db/decodeSavedStudentForms';
-import { clearPlanHistory } from './planHistoryService';
 
 /**
  * Schema for the third-party "other site" (justin163) JSON import format.
@@ -50,7 +42,7 @@ interface OtherSiteCharacter {
 
 interface OtherSiteImport {
   characters: OtherSiteCharacter[];
-  owned_materials?: Record<string, number>;
+  owned_materials?: Record<string, number | string>;
 }
 
 /** parseInt with explicit radix and a fallback for missing / non-numeric input. */
@@ -58,15 +50,26 @@ function parseIntOr(value: string | number | undefined, fallback: number): numbe
   return parseInt(String(value ?? ''), 10) || fallback;
 }
 
+/** Zero explicitly means unequipped. Older planner exports can omit a tier. */
+function gearTier(value: string | number | undefined): number {
+  const tier = parseInt(String(value ?? ''), 10);
+  return tier >= 0 ? tier : 1;
+}
+
 /** Exports all IndexedDB data + settings to a Blob URL for download. */
 async function exportLocalStorageData(): Promise<string> {
   try {
-    // Export ONLY user data (v3.0 format)
-    const [forms, resources, equipments] = await Promise.all([
-      getAllFormData(), // User progression
-      getAllItemsInventories(), // Item quantities
-      getAllEquipmentInventories(), // Equipment quantities
-    ]);
+    // Read one consistent snapshot. UI getters fall back to empty records on read errors.
+    const [forms, resources, equipments] = await db.transaction(
+      'r',
+      [db.forms, db.items_inventory, db.equipment_inventory],
+      () =>
+        Promise.all([
+          db.forms.toArray(),
+          db.items_inventory.toArray(),
+          db.equipment_inventory.toArray(),
+        ]),
+    );
 
     const settings = getSettings();
 
@@ -75,9 +78,9 @@ async function exportLocalStorageData(): Promise<string> {
       timestamp: Date.now(),
       settings,
       userData: {
-        forms,
-        resources,
-        equipments,
+        forms: Object.fromEntries(forms.map((form) => [form.studentId, form])),
+        resources: exportInventory(resources),
+        equipments: exportInventory(equipments),
       },
     };
 
@@ -113,55 +116,83 @@ export async function downloadLocalStorageData(): Promise<void> {
 interface ImportV3Blob {
   userData: {
     forms?: unknown;
-    items?: Record<string, number>;
-    resources?: Record<string, number>;
-    equipments?: Record<string, number>;
+    items?: unknown;
+    resources?: unknown;
+    equipments?: unknown;
   };
   settings?: Partial<AppSettings>;
+}
+
+function inventoryRow(key: string, quantity: unknown): ItemsInventoryRecord {
+  const Id = Number(key);
+  if (
+    !Number.isSafeInteger(Id) ||
+    Id <= 0 ||
+    String(Id) !== key ||
+    typeof quantity !== 'number' ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0
+  ) {
+    throw new Error('Invalid inventory row.');
+  }
+  return { Id, QuantityOwned: quantity };
+}
+
+// Do not report a successful backup before Clear Data if restore would reject its contents.
+function exportInventory(rows: ItemsInventoryRecord[]) {
+  return Object.fromEntries(
+    rows.map((row) => {
+      const { Id, QuantityOwned } = inventoryRow(String(row.Id), row.QuantityOwned);
+      return [Id, QuantityOwned];
+    }),
+  );
+}
+
+function decodeInventory(source: unknown): ItemsInventoryRecord[] | undefined {
+  if (source === undefined) return undefined;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    throw new Error('Invalid inventory in Eridu Ops backup.');
+  }
+  return Object.entries(source).map(([key, quantity]) => inventoryRow(key, quantity));
 }
 
 /** Imports the v3.0 user-data-only format (parsed export blob). */
 async function importV3Format(importData: ImportV3Blob): Promise<void> {
   const { userData, settings } = importData;
 
-  if (!userData || typeof userData !== 'object' || Array.isArray(userData)) {
+  if (
+    !userData ||
+    typeof userData !== 'object' ||
+    Array.isArray(userData) ||
+    userData.forms === null
+  ) {
     throw new Error('Invalid user data in Eridu Ops backup.');
   }
-  const formsArray = decodeSavedStudentForms(userData.forms);
+  // Legacy files may omit sections. Only an explicitly empty section clears its data.
+  const forms = userData.forms === undefined ? undefined : decodeSavedStudentForms(userData.forms);
+  const items = decodeInventory(userData.items === undefined ? userData.resources : userData.items);
+  const equipment = decodeInventory(userData.equipments);
+  if (!forms && !items && !equipment) throw new Error('No user data in Eridu Ops backup.');
 
-  // Support both 'resources' (legacy key) and 'items' (canonical key) for items inventory
-  const itemsSource = userData.items ?? userData.resources;
-
-  // Wrap all DB operations in a single atomic transaction so a partial failure
-  // never leaves the database in an inconsistent state.
-  await db.transaction('rw', [db.forms, db.items_inventory, db.equipment_inventory], async () => {
-    await Promise.all([
-      db.forms.clear(),
-      db.items_inventory.clear(),
-      db.equipment_inventory.clear(),
-    ]);
-
-    await Promise.all([
-      formsArray.length > 0 ? db.forms.bulkPut(formsArray) : Promise.resolve(),
-      itemsSource
-        ? db.items_inventory.bulkPut(
-            Object.entries(itemsSource).map(([id, quantity]) => ({
-              Id: Number(id),
-              QuantityOwned: quantity as number,
-            })),
-          )
-        : Promise.resolve(),
-      userData.equipments
-        ? db.equipment_inventory.bulkPut(
-            Object.entries(userData.equipments).map(([id, quantity]) => ({
-              Id: Number(id),
-              QuantityOwned: quantity as number,
-            })),
-          )
-        : Promise.resolve(),
-    ]);
-  });
-  await clearPlanHistory();
+  await db.transaction(
+    'rw',
+    [db.forms, db.items_inventory, db.equipment_inventory, db.plan_history],
+    async () => {
+      if (forms) {
+        await db.forms.clear();
+        if (forms.length) await db.forms.bulkPut(forms);
+        await db.plan_history.clear();
+      }
+      if (items) {
+        await db.items_inventory.clear();
+        if (items.length) await db.items_inventory.bulkPut(items);
+      }
+      if (equipment) {
+        await db.equipment_inventory.clear();
+        if (equipment.length) await db.equipment_inventory.bulkPut(equipment);
+      }
+    },
+  );
 
   // Merge settings with existing ones to preserve new/default keys (localStorage, outside transaction)
   if (settings) {
@@ -181,10 +212,7 @@ export async function importFromOtherSite(importText: string): Promise<boolean> 
       throw new Error('Invalid import data format: missing characters array');
     }
 
-    const [existingForms, students] = await Promise.all([
-      getAllFormData(),
-      getAllStudentsAsRecord(),
-    ]);
+    const students = arrayToRecord(await db.students.toArray());
 
     const formDataArray: FormRecord[] = [];
 
@@ -200,9 +228,9 @@ export async function importFromOtherSite(importText: string): Promise<boolean> 
       const starData = studentData?.StarGrade ?? 1;
       const equipmentLevels: EquipmentLevels = {};
       const importedGearValues = [
-        { current: parseIntOr(char.current.gear1, 1), target: parseIntOr(char.target.gear1, 1) },
-        { current: parseIntOr(char.current.gear2, 1), target: parseIntOr(char.target.gear2, 1) },
-        { current: parseIntOr(char.current.gear3, 1), target: parseIntOr(char.target.gear3, 1) },
+        { current: gearTier(char.current.gear1), target: gearTier(char.target.gear1) },
+        { current: gearTier(char.current.gear2), target: gearTier(char.target.gear2) },
+        { current: gearTier(char.current.gear3), target: gearTier(char.target.gear3) },
       ];
       equipmentTypes.forEach((type, idx) => {
         const imported = importedGearValues[idx];
@@ -275,28 +303,30 @@ export async function importFromOtherSite(importText: string): Promise<boolean> 
         },
       };
 
-      // Merge with existing data (strip any ghost numeric 'id' key)
-      const { id: _id, ...existingClean } = (existingForms[studentId] ?? {}) as unknown as Record<
-        string,
-        unknown
-      >;
-      formDataArray.push({ ...existingClean, ...formData });
+      formDataArray.push(formData);
     });
-
-    await db.forms.bulkPut(formDataArray);
 
     // Import numeric-ID materials into items_inventory (skip string-keyed entries
     // like 'T6_Hat', 'Xp', etc. which use justin163's own naming scheme)
-    const ownedMaterials: Record<string, number> = importData.owned_materials ?? {};
-    const itemInventoryRows: ItemsInventoryRecord[] = Object.entries(ownedMaterials)
+    const itemInventoryRows = Object.entries(importData.owned_materials ?? {})
       .filter(([key]) => /^\d+$/.test(key))
-      .map(([key, qty]) => ({ Id: parseInt(key, 10), QuantityOwned: Number(qty) || 0 }));
+      .map(([key, qty]) =>
+        inventoryRow(key, typeof qty === 'string' && /^\d+$/.test(qty) ? Number(qty) : qty),
+      );
 
-    if (itemInventoryRows.length > 0) {
-      await db.items_inventory.bulkPut(itemInventoryRows);
-    }
-
-    await clearPlanHistory();
+    if (!formDataArray.length && !itemInventoryRows.length) return false;
+    await db.transaction('rw', [db.forms, db.items_inventory, db.plan_history], async () => {
+      if (formDataArray.length) {
+        const existing = await db.forms.bulkGet(formDataArray.map((form) => form.studentId));
+        const merged = formDataArray.map((form, index) => {
+          const { id: _id, ...previous } = (existing[index] ?? {}) as FormRecord & { id?: number };
+          return { ...previous, ...form };
+        });
+        await db.forms.bulkPut(merged);
+        await db.plan_history.clear();
+      }
+      if (itemInventoryRows.length) await db.items_inventory.bulkPut(itemInventoryRows);
+    });
 
     return true;
   } catch (error) {
