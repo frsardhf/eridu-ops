@@ -13,7 +13,10 @@ export function useInventoryDraft(
 
   function handleInput(id: string, event: Event) {
     const input = event.target as HTMLInputElement;
-    quantities.value[id] = parseInt(input.value, 10) || 0;
+    const quantity = Number(input.value);
+    if (!input.validity.badInput && Number.isSafeInteger(quantity) && quantity >= 0)
+      quantities.value[id] = quantity;
+    else input.value = String(quantities.value[id] ?? 0);
   }
 
   const { loadNow, flushPendingNow } = useDebouncedFormPersistence({

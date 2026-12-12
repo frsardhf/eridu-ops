@@ -116,7 +116,7 @@ const remainingFormatted = computed(() =>
 );
 
 // Keyed by `${row}-${col}` (position-stable even when item is changed)
-const editedQuantities = ref<Record<string, number>>({});
+const editedQuantities = ref<Record<string, number | ''>>({});
 const editedItemIds = ref<Record<string, string>>({});
 const activeSearchPos = ref<string | null>(null);
 const searchQuery = ref('');
@@ -125,6 +125,34 @@ const searchQuery = ref('');
 function posKey(item: ParsedItem): string {
   return `${item.row}-${item.col}`;
 }
+
+function effectiveId(item: ParsedItem): string {
+  return editedItemIds.value[posKey(item)] ?? item.itemId;
+}
+
+// Overlapping screenshots can show the same stack twice. Only identical counts can be merged.
+const reviewedInventory = computed(() => {
+  const quantities: Record<string, number> = {};
+  const conflicts = new Set<string>();
+  let skipped = 0;
+  for (const item of parsedResults.value) {
+    const id = effectiveId(item);
+    const quantity = editedQuantities.value[posKey(item)];
+    if (quantity === '' || !Number.isSafeInteger(quantity) || quantity < 0) {
+      skipped++;
+      continue;
+    }
+    if (Object.hasOwn(quantities, id) && quantities[id] !== quantity) conflicts.add(id);
+    else quantities[id] = quantity;
+  }
+  return { quantities, conflicts, skipped, count: Object.keys(quantities).length };
+});
+const canApply = computed(
+  () =>
+    !isApplying.value &&
+    reviewedInventory.value.count > 0 &&
+    !reviewedInventory.value.conflicts.size,
+);
 
 // Rows per screenshot: equipment grid is 5 rows, items grid is 4 rows.
 // Used in the template for gridTemplateRows / gridRow calculations.
@@ -180,7 +208,7 @@ function selectSearchResult(itemId: number) {
 
 // --- Resource lookup ---
 function getEffectiveResource(item: ParsedItem): CachedResource | null {
-  const id = editedItemIds.value[posKey(item)] ?? item.itemId;
+  const id = effectiveId(item);
   return inventoryType.value === 'equipment'
     ? getEquipmentDataByIdSync(parseInt(id))
     : getResourceDataByIdSync(parseInt(id));
@@ -351,7 +379,8 @@ async function processFiles(fileList: File[]) {
     editedQuantities.value = {};
     editedItemIds.value = {};
     data.results.forEach((r) => {
-      editedQuantities.value[`${r.row}-${r.col}`] = r.quantity;
+      // The parser represents unread quantities as low-confidence zeros.
+      editedQuantities.value[posKey(r)] = r.quantity === 0 && r.confidence < 0.5 ? '' : r.quantity;
     });
 
     track({ name: 'workflow_completed', feature: 'inventory_scanner', action: 'scanned' });
@@ -371,8 +400,8 @@ async function processFiles(fileList: File[]) {
 
 // --- Review actions ---
 function updateQuantity(pk: string, event: Event) {
-  const val = parseInt((event.target as HTMLInputElement).value);
-  editedQuantities.value[pk] = isNaN(val) ? 0 : val;
+  const value = (event.target as HTMLInputElement).valueAsNumber;
+  editedQuantities.value[pk] = Number.isSafeInteger(value) && value >= 0 ? value : '';
 }
 
 function removeItem(pk: string) {
@@ -392,18 +421,11 @@ function goReupload() {
 }
 
 async function applyResults() {
-  if (isApplying.value) return;
+  if (!canApply.value) return;
 
   isApplying.value = true;
   errorMessage.value = '';
-  const quantityMap: Record<string, number> = {};
-  parsedResults.value.forEach((r) => {
-    const pk = posKey(r);
-    const effectiveId = editedItemIds.value[pk] ?? r.itemId;
-    quantityMap[effectiveId] = editedQuantities.value[pk] ?? r.quantity;
-  });
-
-  const appliedCount = Object.keys(quantityMap).length;
+  const { quantities: quantityMap, count: appliedCount } = reviewedInventory.value;
 
   const saved =
     inventoryType.value === 'items'
@@ -850,6 +872,13 @@ useDocumentListener('paste', onPaste);
             {{ $t('lowConfidenceWarning') }}
           </div>
 
+          <p v-if="reviewedInventory.skipped" class="warning-banner" role="status">
+            {{ $t('scanModal.skippedQuantities', { count: reviewedInventory.skipped }) }}
+          </p>
+          <p v-if="reviewedInventory.conflicts.size" class="review-save-error" role="alert">
+            {{ $t('scanModal.conflictingQuantities') }}
+          </p>
+
           <div v-if="parsedResults.length === 0" class="empty-results">
             {{ $t('noItemsDetected') }}
           </div>
@@ -880,6 +909,7 @@ useDocumentListener('paste', onPaste);
                   :class="{
                     'conf-low': item.confidence < 0.5,
                     'conf-med': item.confidence >= 0.5 && item.confidence < 0.8,
+                    'quantity-conflict': reviewedInventory.conflicts.has(effectiveId(item)),
                   }"
                 >
                   <!-- Active search: inline overlay replaces the card -->
@@ -993,7 +1023,7 @@ useDocumentListener('paste', onPaste);
             <button class="reupload-btn" @click="goReupload">{{ $t('reupload') }}</button>
             <button
               class="apply-btn"
-              :disabled="parsedResults.length === 0 || isApplying"
+              :disabled="!canApply"
               :aria-busy="isApplying"
               @click="applyResults"
             >
@@ -1581,6 +1611,10 @@ useDocumentListener('paste', onPaste);
 }
 .result-card-wrapper.conf-low {
   background: color-mix(in srgb, #ef4444 18%, transparent);
+  border-radius: 4px;
+}
+.result-card-wrapper.quantity-conflict {
+  outline: 2px solid #ef4444;
   border-radius: 4px;
 }
 

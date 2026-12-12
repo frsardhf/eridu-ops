@@ -27,6 +27,21 @@ afterEach(() => {
 });
 
 describe('inventory draft', () => {
+  it('keeps the previous count when a manual edit is negative or fractional', async () => {
+    const save = vi.fn(async () => true);
+    const draft = mountDraft(async () => ({ 1: 55 }), save);
+    await draft.loadNow();
+    const input = document.createElement('input');
+    input.addEventListener('input', (event) => draft.handleInput('1', event));
+    for (const value of ['-1', '0.5']) {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      expect(input.value).toBe('55');
+    }
+    await draft.flushPendingNow();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('saves changed IDs only and keeps an unrelated quantity updated after the draft loaded', async () => {
     const inventory = { '1': 5, '2': 5 };
     const save = vi.fn(async (patch: Quantities) => {

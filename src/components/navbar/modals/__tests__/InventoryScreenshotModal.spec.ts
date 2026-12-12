@@ -32,7 +32,6 @@ vi.mock('@/lib/stores/resourceCacheStore', () => ({
   getResourceDataByIdSync: () => null,
   getEquipmentDataByIdSync: (id: number) => (id === 1000 ? inventory.equipment[1000] : null),
 }));
-vi.mock('@/components/inventory/ResourceCard.vue', () => ({ default: { render: () => null } }));
 
 const reportId = 'a'.repeat(32);
 let app: App;
@@ -95,6 +94,73 @@ beforeEach(async () => {
     },
   );
   await mount();
+});
+
+describe('reviewing quantities', () => {
+  async function review(...quantities: number[]) {
+    app.unmount();
+    await mount('equipment');
+    vi.mocked(saveEquipmentInventory).mockClear().mockResolvedValue(true);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: quantities.map((quantity, index) => ({
+          itemId: '1000',
+          rarity: 'N',
+          quantity,
+          confidence: quantity === 0 ? 0.2 : 1,
+          row: index * 5,
+          col: 0,
+        })),
+      }),
+    });
+    await scan();
+  }
+
+  async function edit(value: string) {
+    const input = control<HTMLInputElement>('.resource-input');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  }
+
+  it('keeps an unread quantity blank until the user explicitly enters zero', async () => {
+    await review(0);
+    expect(control('.resource-quantity').textContent).toBe('—');
+    const apply = control<HTMLButtonElement>('.apply-btn');
+    expect(apply.disabled).toBe(true);
+    await edit('0');
+    expect(apply.disabled).toBe(false);
+    await edit('');
+    expect(apply.disabled).toBe(true);
+    await edit('0');
+    apply.click();
+    await settle();
+    expect(saveEquipmentInventory).toHaveBeenCalledWith({ 1000: 0 });
+  });
+
+  it('skips unread rows without overwriting a corrected duplicate', async () => {
+    await review(5, 0);
+    await edit('55');
+    expect(root.textContent).toContain('scanModal.skippedQuantities');
+    control<HTMLButtonElement>('.apply-btn').click();
+    await settle();
+    expect(saveEquipmentInventory).toHaveBeenCalledWith({ 1000: 55 });
+  });
+
+  it('flags both conflicting rows and merges identical quantities once resolved', async () => {
+    await review(4, 9);
+    const apply = control<HTMLButtonElement>('.apply-btn');
+    expect(root.querySelectorAll('.quantity-conflict')).toHaveLength(2);
+    expect(apply.disabled).toBe(true);
+    apply.click();
+    expect(saveEquipmentInventory).not.toHaveBeenCalled();
+    await edit('9');
+    expect(root.querySelector('.quantity-conflict')).toBeNull();
+    apply.click();
+    await settle();
+    expect(saveEquipmentInventory).toHaveBeenCalledExactlyOnceWith({ 1000: 9 });
+  });
 });
 
 describe('T1 equipment inventory', () => {

@@ -912,6 +912,10 @@ const en = {
 
   // Inventory screenshot scanner: modal UX strings (validation errors, loading tips, banners)
   scanModal: {
+    skippedQuantities:
+      'Blank quantities will be skipped ({count}). Enter 0 to clear a saved count.',
+    conflictingQuantities:
+      'Highlighted duplicates have different quantities. Correct or remove one to apply.',
     shareDebug: 'Share this scan to help improve recognition (optional)',
     shareDebugNotice:
       'If checked, full uploaded screenshots and original scan results are stored privately on the Eridu Ops server for up to 30 days, and may be deleted earlier when storage is full. Screenshots may contain your player name and inventory. Higher-resolution images are downscaled before upload. Only the site owner can review them.',
@@ -2039,6 +2043,10 @@ const jp: TranslationTree = {
 
   // Inventory screenshot scanner: modal UX strings (validation errors, loading tips, banners)
   scanModal: {
+    skippedQuantities:
+      '数量が空欄の項目（{count}件）はスキップします。所持数をリセットするには0を入力してください。',
+    conflictingQuantities:
+      '枠で囲まれた同じアイテムの数量が異なります。数量を修正するか、重複を削除してください。',
     shareDebug: '認識精度の改善のため、このスキャンを共有する（任意）',
     shareDebugNotice:
       'チェックすると、アップロードされた画像全体と元のスキャン結果がEridu Opsサーバーに非公開で最大30日間保存されます。容量が不足した場合は早期に削除されることがあります。画像にはプレイヤー名や所持アイテムが含まれる可能性があります。高解像度の画像はアップロード前に縮小されます。確認できるのはサイト管理者のみです。',
@@ -3168,6 +3176,10 @@ const kr: TranslationTree = {
 
   // Inventory screenshot scanner: modal UX strings (validation errors, loading tips, banners)
   scanModal: {
+    skippedQuantities:
+      '수량이 비어 있는 항목 {count}개는 건너뜁니다. 보유 수량을 지우려면 0을 입력하세요.',
+    conflictingQuantities:
+      '표시된 중복 항목의 수량이 다릅니다. 수량을 수정하거나 중복 항목을 삭제하세요.',
     shareDebug: '인식 정확도 개선을 위해 이 스캔 공유하기 (선택)',
     shareDebugNotice:
       '선택하면 업로드한 전체 스크린샷과 원본 스캔 결과가 Eridu Ops 서버에 비공개로 최대 30일 동안 저장됩니다. 저장 공간이 부족하면 더 일찍 삭제될 수 있습니다. 이미지에 플레이어 이름과 보유 아이템이 포함될 수 있습니다. 고해상도 이미지는 업로드 전에 축소됩니다. 사이트 관리자만 확인할 수 있습니다.',

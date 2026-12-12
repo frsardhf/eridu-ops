@@ -35,7 +35,7 @@ const { isInputFocused, inputEl, handleFocus, handleBlur, forceInputFocus } = us
         class="resource-icon"
       />
       <div class="resource-quantity" v-if="!isInputFocused">
-        {{ formatLargeNumber(Number(props.value)) }}
+        {{ props.value === '' ? '—' : formatLargeNumber(Number(props.value)) }}
       </div>
       <input
         ref="inputEl"
