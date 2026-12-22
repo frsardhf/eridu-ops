@@ -23,9 +23,7 @@ export interface Bond100StudentSummary {
   studentId: number;
   count: number;
   byServer: Partial<Record<Bond100ServerRegion, number>>;
-  /** When this student's bond-100 data was last fetched (YYYY-MM-DD). The
-   * rolling /rank sweep refreshes students independently, so freshness is
-   * per-student rather than one wall-wide snapshot. */
+  /** Last roster membership change (YYYY-MM-DD), not the daily sync date. */
   fetchedAt?: string;
 }
 
@@ -44,7 +42,7 @@ export interface Bond100Entry {
 
 export interface Bond100StudentEntriesResponse {
   studentId: number;
-  /** When this student's entries were last fetched (YYYY-MM-DD). */
+  /** Last roster membership change (YYYY-MM-DD). */
   fetchedAt?: string;
   entries: Bond100Entry[];
   isMock?: boolean;
@@ -53,8 +51,7 @@ export interface Bond100StudentEntriesResponse {
 /**
  * One player on the /players leaderboard: the player-centric inversion of the
  * wall. studentIds are the (primary, deduped) students this player has at
- * bond 100. arona exposes no stable player id, so identity is (serverRegion,
- * playerName); same-name players on one server merge (accepted rarity).
+ * bond 100. Account IDs stay private; names can repeat on the same server.
  */
 export interface Bond100Player {
   playerName: string;

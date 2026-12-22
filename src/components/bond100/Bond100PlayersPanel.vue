@@ -78,13 +78,15 @@ const studentOptions = computed(() => {
     }));
 });
 
+// Names can collide within a region. Keep identity local to this response.
+const rows = computed(() => props.players.map((player) => ({ player, key: Symbol() })));
 const filteredPlayers = computed(() => {
   const query = props.searchQuery.trim().toLowerCase();
   const server = props.serverFilter;
   const count = countFilter.value;
   const student = studentFilter.value;
 
-  return props.players.filter((p) => {
+  return rows.value.filter(({ player: p }) => {
     if (server !== 'all' && p.serverRegion !== server) return false;
     if (count !== 'all' && p.count !== count) return false;
     if (student !== null && !p.studentIds.includes(student)) return false;
@@ -96,15 +98,11 @@ const filteredPlayers = computed(() => {
 const visiblePlayers = computed(() => filteredPlayers.value.slice(0, visibleLimit.value));
 const hasMore = computed(() => filteredPlayers.value.length > visibleLimit.value);
 
-// Expanded rows keyed by (server, name); session-scoped.
-const expandedKeys = ref(new Set<string>());
+const expandedKeys = ref(new Set<symbol>());
 
-function rowKey(p: Bond100Player): string {
-  return `${p.serverRegion}|${p.playerName}`;
-}
+watch(rows, () => expandedKeys.value.clear());
 
-function toggleExpanded(p: Bond100Player) {
-  const key = rowKey(p);
+function toggleExpanded(key: symbol) {
   const next = new Set(expandedKeys.value);
   if (next.has(key)) next.delete(key);
   else next.add(key);
@@ -181,13 +179,13 @@ function pillStyle(server: string): Record<string, string> {
     </div>
 
     <ol v-else class="b100p-list">
-      <li v-for="(p, i) in visiblePlayers" :key="rowKey(p)" class="b100p-item">
+      <li v-for="({ player: p, key }, i) in visiblePlayers" :key="key" class="b100p-item">
         <button
           type="button"
           class="b100p-row"
-          :class="{ expanded: expandedKeys.has(rowKey(p)) }"
-          :aria-expanded="expandedKeys.has(rowKey(p))"
-          @click="toggleExpanded(p)"
+          :class="{ expanded: expandedKeys.has(key) }"
+          :aria-expanded="expandedKeys.has(key)"
+          @click="toggleExpanded(key)"
         >
           <span class="b100p-rank">#{{ i + 1 }}</span>
           <span class="b100p-server" :style="pillStyle(p.serverRegion)">{{
@@ -211,7 +209,7 @@ function pillStyle(server: string): Record<string, string> {
           </span>
         </button>
 
-        <div v-if="expandedKeys.has(rowKey(p))" class="b100p-detail">
+        <div v-if="expandedKeys.has(key)" class="b100p-detail">
           <div v-for="id in stripIds(p)" :key="id" class="b100p-detail-student">
             <img
               class="b100p-detail-icon"
